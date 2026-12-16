@@ -1,0 +1,6 @@
+/target/
+Cargo.lock
+*.png
+!tests/fixtures/*.png
+out/
+.DS_Store

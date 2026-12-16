@@ -4,6 +4,7 @@ pub mod canvas;
 pub mod error;
 pub mod palette;
 pub mod recipe;
+pub mod wang;
 
 pub use canvas::{CanvasStats, PixelCanvas};
 pub use error::PixError;
@@ -11,4 +12,9 @@ pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};
 pub use recipe::{
     ColorRef, ComposedSprite, DrawOp, OutlineSpec, ShadeSpec, SpriteRecipe, compose_sprite,
     demo_sprite_recipe,
+};
+pub use wang::{
+    BIT_E, BIT_N, BIT_NE, BIT_NW, BIT_S, BIT_SE, BIT_SW, BIT_W, WangAtlasMeta, WangLayout,
+    WangPeeringBits, WangSpec, WangTileMeta, WangTileset, build_wang_tileset, canonical_masks,
+    demo_wang_spec, is_valid_blob_mask,
 };

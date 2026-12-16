@@ -1,7 +1,10 @@
 use std::{fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use pixcraft_core::{PixelCanvas, SpriteRecipe, compose_sprite, list_presets};
+use pixcraft_core::{
+    PixelCanvas, SpriteRecipe, WangAtlasMeta, WangSpec, build_wang_tileset, compose_sprite,
+    list_presets,
+};
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -32,11 +35,32 @@ struct PreviewPngParams {
     draw_grid: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct BuildWangParams {
+    #[schemars(description = "Wang/Blob autotileset synthesis specification")]
+    spec: WangSpec,
+    #[schemars(description = "Optional path to write the 1x atlas PNG")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the upscaled grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot-compatible tile metadata JSON")]
+    meta_path: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct ComposeSummary {
     stats: pixcraft_core::CanvasStats,
     output_path: Option<String>,
     preview_path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct WangSummary {
+    stats: pixcraft_core::CanvasStats,
+    meta: WangAtlasMeta,
+    output_path: Option<String>,
+    preview_path: Option<String>,
+    meta_path: Option<String>,
 }
 
 #[derive(Clone)]
@@ -145,6 +169,51 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&preview_png), "image/png"),
         ]))
     }
+
+    /// Synthesizes a 16-tile or 47-tile seamless Wang/Blob autotileset atlas with Godot peering metadata.
+    #[tool(
+        name = "build_wang_tileset",
+        description = "Generate a seamless 16-tile cardinal or 47-tile blob autotileset atlas PNG, Godot peering metadata, and grid preview"
+    )]
+    async fn build_wang_tileset_tool(
+        &self,
+        Parameters(params): Parameters<BuildWangParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let tileset = match build_wang_tileset(&params.spec) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &tileset.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &tileset.preview_png_bytes)?;
+        }
+
+        let summary = WangSummary {
+            stats: tileset.stats,
+            meta: tileset.meta,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&tileset.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -153,7 +222,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, and preview_png.",
             )
     }
 }
@@ -197,6 +266,7 @@ mod tests {
             .collect();
         assert!(tool_names.contains(&"list_palettes".to_string()));
         assert!(tool_names.contains(&"compose_sprite".to_string()));
+        assert!(tool_names.contains(&"build_wang_tileset".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

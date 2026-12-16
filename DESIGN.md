@@ -8,8 +8,9 @@ Agent (Claude / Cursor / Codex)
                                   ├─ Palette (DB16, DB32, custom hex; nearest-color snap)
                                   ├─ Canvas (RGBA8 buffer, mirror X/Y, hard alpha 0/255)
                                   ├─ Primitives & SDF (rect, ellipse, capsule, line, dither)
-                                  ├─ Post-Process (4/8-neighbor 1px outline, auto-trim)
-                                  └─ Preview & Export (PNG, 8x nearest-neighbor grid PNG)
+                                  ├─ Post-Process (inter-layer contact shadows, 1px outline)
+                                  ├─ Wang Autotiler (cardinal16 + blob47 Godot TileSet atlas)
+                                  └─ Preview & Export (PNG, nearest-neighbor grid PNG, JSON)
 pixcraft-cli (local dev) ─────────┘
 ```
 
@@ -20,8 +21,8 @@ pixcraft-cli (local dev) ─────────┘
 4. **Core Isolation**: `pixcraft-core` stays pure, deterministic, and `wasm32`-compatible (no `tokio`, no filesystem assumptions, no network calls).
 5. **Vision-Verifiable Output**: Every MCP synthesis call can return both the native `1x` PNG path/bytes and an `8x` nearest-neighbor annotated grid preview so vision models can spot 1px errors.
 
-## 3. Explicit Non-Goals (v0.1)
+## 3. Explicit Non-Goals (Current)
 - Diffusion / neural image generation or external LLM API calls.
 - Headless OpenGL/Vulkan/WebGL GPU dependencies.
-- 4/8-direction voxel turnarounds and 47-tile Wang autotilers (deferred to v0.2+).
+- 4/8-direction CPU voxel turnarounds (deferred to v0.3+).
 - Web canvas UI, auth, or SaaS billing.

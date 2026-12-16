@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
 use pixcraft_core::{
-    ColorRef, DrawOp, OutlineSpec, Palette, PaletteSpec, PixError, PixelCanvas, ShadeSpec,
-    SpriteRecipe, compose_sprite, demo_sprite_recipe, list_presets,
+    BIT_E, BIT_N, BIT_S, BIT_W, ColorRef, DrawOp, OutlineSpec, Palette, PaletteSpec, PixError,
+    PixelCanvas, ShadeSpec, SpriteRecipe, WangLayout, build_wang_tileset, canonical_masks,
+    compose_sprite, demo_sprite_recipe, demo_wang_spec, list_presets,
 };
 
 #[test]
@@ -92,6 +93,7 @@ fn shading_and_dithering_preserve_palette_purity() {
         shade: Some(ShadeSpec {
             strength: 0.9,
             dither: true,
+            contact_shadows: false,
         }),
         outline: None,
         preview_scale: 8,
@@ -135,4 +137,93 @@ fn palette_ramps_preserve_hue_and_demo_top_outline_is_unclipped() {
     // Plume apex at x=7, y=1 must have its 1px outline intact at x=7, y=0
     assert_eq!(demo.canvas.get_pixel(7, 0), Some([0x14, 0x0c, 0x1c, 0xff]));
     assert_ne!(demo.canvas.get_pixel(7, 1), Some([0x14, 0x0c, 0x1c, 0xff]));
+}
+
+#[test]
+fn contact_shadows_darken_underlying_layer_junction() {
+    let recipe = SpriteRecipe {
+        width: 12,
+        height: 12,
+        palette: PaletteSpec::Preset("db16".into()),
+        mirror_x: false,
+        layers: vec![
+            // Base steel block
+            DrawOp::Rect {
+                x: 2,
+                y: 2,
+                w: 8,
+                h: 8,
+                color: ColorRef::Index(10),
+                mirror_x: None,
+            },
+            // Upper overlapping crimson band across y=4..6
+            DrawOp::Rect {
+                x: 3,
+                y: 4,
+                w: 6,
+                h: 2,
+                color: ColorRef::Index(6),
+                mirror_x: None,
+            },
+        ],
+        shade: Some(ShadeSpec {
+            strength: 0.0,
+            dither: false,
+            contact_shadows: true,
+        }),
+        outline: None,
+        preview_scale: 4,
+    };
+
+    let composed = compose_sprite(&recipe).unwrap();
+    // Steel pixel directly below crimson band (x=4, y=6) gets shaded to DB16 charcoal (#4e4a4e)
+    assert_eq!(composed.canvas.get_pixel(4, 6), Some([0x4e, 0x4a, 0x4e, 0xff]));
+    // Steel pixel above crimson band (x=4, y=3) stays base steel (#8595a1)
+    assert_eq!(composed.canvas.get_pixel(4, 3), Some([0x85, 0x95, 0xa1, 0xff]));
+}
+
+#[test]
+fn wang_autotiles_enforce_canonical_counts_palette_and_flush_edges() {
+    let m16 = canonical_masks(WangLayout::Cardinal16);
+    assert_eq!(m16.len(), 16);
+    let m47 = canonical_masks(WangLayout::Blob47);
+    assert_eq!(m47.len(), 47);
+
+    let unique47: HashSet<u8> = m47.iter().copied().collect();
+    assert_eq!(unique47.len(), 47);
+
+    let tileset = build_wang_tileset(&demo_wang_spec()).expect("blob47 builds");
+    assert_eq!(tileset.meta.tile_count, 47);
+    assert_eq!(tileset.meta.columns, 8);
+    assert_eq!(tileset.meta.rows, 6);
+    assert_eq!(tileset.canvas.width(), 128);
+    assert_eq!(tileset.canvas.height(), 96);
+
+    // Every pixel must have hard alpha and stay in DB16
+    let palette = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
+    let allowed: HashSet<[u8; 3]> = (0..palette.len())
+        .map(|i| palette.get(i).unwrap())
+        .collect();
+    for px in tileset.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    // Tile with all 4 cardinals connected must have 100% opaque outer edges (zero seam gaps)
+    let full_cardinal = tileset
+        .meta
+        .tiles
+        .iter()
+        .find(|t| t.mask == (BIT_N | BIT_E | BIT_S | BIT_W))
+        .expect("cardinal cross mask exists");
+    let ox = (full_cardinal.col * 16) as i32;
+    let oy = (full_cardinal.row * 16) as i32;
+    for i in 0..16 {
+        assert_eq!(tileset.canvas.get_pixel(ox + i, oy).unwrap()[3], 255);
+        assert_eq!(tileset.canvas.get_pixel(ox + i, oy + 15).unwrap()[3], 255);
+        assert_eq!(tileset.canvas.get_pixel(ox, oy + i).unwrap()[3], 255);
+        assert_eq!(tileset.canvas.get_pixel(ox + 15, oy + i).unwrap()[3], 255);
+    }
 }

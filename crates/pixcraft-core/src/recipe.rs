@@ -15,7 +15,7 @@ pub enum ColorRef {
 }
 
 impl ColorRef {
-    fn resolve(&self, palette: &Palette) -> Result<[u8; 4], PixError> {
+    pub(crate) fn resolve(&self, palette: &Palette) -> Result<[u8; 4], PixError> {
         match self {
             Self::Index(idx) => {
                 let [r, g, b] = palette.get(*idx)?;
@@ -82,13 +82,15 @@ pub enum DrawOp {
     },
 }
 
-/// Optional directional shading + ordered Bayer dithering step.
+/// Optional directional shading, Bayer dithering, and inter-layer contact shadows.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ShadeSpec {
     #[serde(default = "default_shade_strength")]
     pub strength: f32,
     #[serde(default)]
     pub dither: bool,
+    #[serde(default)]
+    pub contact_shadows: bool,
 }
 
 /// Optional 1px exterior outline step.
@@ -134,8 +136,17 @@ pub fn compose_sprite(recipe: &SpriteRecipe) -> Result<ComposedSprite, PixError>
     let palette = Palette::resolve(&recipe.palette)?;
     let mut canvas = PixelCanvas::new(recipe.width, recipe.height)?;
 
+    let contact_shadows = recipe.shade.as_ref().is_some_and(|s| s.contact_shadows);
+
     for op in &recipe.layers {
-        apply_op(&mut canvas, op, &palette, recipe.mirror_x)?;
+        if contact_shadows {
+            let mut layer_buf = PixelCanvas::new(recipe.width, recipe.height)?;
+            apply_op(&mut layer_buf, op, &palette, recipe.mirror_x)?;
+            let casts_shadow = !matches!(op, DrawOp::Points { .. });
+            canvas.composite_layer(&layer_buf, &palette, casts_shadow);
+        } else {
+            apply_op(&mut canvas, op, &palette, recipe.mirror_x)?;
+        }
     }
 
     if let Some(shade) = &recipe.shade {
@@ -212,6 +223,7 @@ pub fn demo_sprite_recipe() -> SpriteRecipe {
         shade: Some(ShadeSpec {
             strength: 0.7,
             dither: false,
+            contact_shadows: true,
         }),
         outline: Some(OutlineSpec {
             color: ColorRef::Index(0),

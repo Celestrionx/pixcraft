@@ -217,6 +217,46 @@ impl PixelCanvas {
         }
     }
 
+    /// Composites `layer` onto `self`, optionally casting a 1px top-left contact shadow
+    /// onto underlying opaque pixels immediately below or right of the new layer.
+    pub fn composite_layer(&mut self, layer: &Self, palette: &Palette, cast_contact_shadow: bool) {
+        if self.width != layer.width || self.height != layer.height {
+            return;
+        }
+        let w = self.width as i32;
+        let h = self.height as i32;
+
+        if cast_contact_shadow {
+            let shadow_mask = |sx: i32, sy: i32| -> bool {
+                sx >= 0 && sy >= 0 && sx < w && sy < h && layer.pixels[(sy * w + sx) as usize][3] > 0
+            };
+
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = (y * w + x) as usize;
+                    if self.pixels[idx][3] == 0 || layer.pixels[idx][3] > 0 {
+                        continue;
+                    }
+                    if shadow_mask(x, y - 1) || shadow_mask(x - 1, y) {
+                        let base = palette.nearest_rgb([
+                            self.pixels[idx][0],
+                            self.pixels[idx][1],
+                            self.pixels[idx][2],
+                        ]);
+                        let shaded = palette.shade_rgb(base, -1);
+                        self.pixels[idx] = [shaded[0], shaded[1], shaded[2], self.pixels[idx][3]];
+                    }
+                }
+            }
+        }
+
+        for (dst, &src) in self.pixels.iter_mut().zip(layer.pixels.iter()) {
+            if src[3] > 0 {
+                *dst = src;
+            }
+        }
+    }
+
     /// Applies palette-ramp directional lighting and optional Bayer 4x4 shadow dithering.
     pub fn apply_directional_shading(&mut self, palette: &Palette, strength: f32, dither: bool) {
         if strength <= 0.0 {

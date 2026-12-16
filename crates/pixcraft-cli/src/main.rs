@@ -1,14 +1,23 @@
 use std::{fs, path::PathBuf};
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
-use pixcraft_core::{SpriteRecipe, compose_sprite, demo_sprite_recipe, list_presets};
+use clap::{Parser, Subcommand, ValueEnum};
+use pixcraft_core::{
+    SpriteRecipe, WangLayout, WangSpec, build_wang_tileset, compose_sprite, demo_sprite_recipe,
+    demo_wang_spec, list_presets,
+};
 
 #[derive(Parser)]
 #[command(name = "pixcraft-cli", about = "Local snapshot runner for pixcraft-core")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliWangLayout {
+    Cardinal16,
+    Blob47,
 }
 
 #[derive(Subcommand)]
@@ -28,6 +37,21 @@ enum Command {
         out: PathBuf,
         #[arg(long)]
         preview: Option<PathBuf>,
+    },
+    /// Build a Wang 16-tile or 47-tile blob autotileset atlas + Godot metadata.
+    Wang {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        layout: Option<CliWangLayout>,
+        #[arg(long)]
+        tile_size: Option<u32>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
     },
     /// Print built-in palette presets as JSON.
     Palettes,
@@ -51,6 +75,50 @@ fn main() -> anyhow::Result<()> {
                 serde_json::from_str(&raw).context("failed parsing SpriteRecipe JSON")?;
             write_composed(&parsed, &out, preview.as_deref())?;
         }
+        Command::Wang {
+            spec,
+            layout,
+            tile_size,
+            out,
+            preview,
+            meta,
+        } => {
+            let mut wang_spec: WangSpec = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path)
+                        .with_context(|| format!("failed reading wang spec {}", path.display()))?;
+                    serde_json::from_str(&raw).context("failed parsing WangSpec JSON")?
+                }
+                None => demo_wang_spec(),
+            };
+            if let Some(l) = layout {
+                wang_spec.layout = match l {
+                    CliWangLayout::Cardinal16 => WangLayout::Cardinal16,
+                    CliWangLayout::Blob47 => WangLayout::Blob47,
+                };
+            }
+            if let Some(ts) = tile_size {
+                wang_spec.tile_size = ts;
+            }
+            let tileset = build_wang_tileset(&wang_spec)?;
+            write_bytes(&out, &tileset.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &tileset.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&tileset.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": tileset.stats,
+                    "tile_count": tileset.meta.tile_count,
+                    "columns": tileset.meta.columns,
+                    "rows": tileset.meta.rows,
+                }))?
+            );
+        }
         Command::Palettes => {
             println!("{}", serde_json::to_string_pretty(&list_presets())?);
         }
@@ -60,22 +128,22 @@ fn main() -> anyhow::Result<()> {
 
 fn write_composed(
     recipe: &SpriteRecipe,
-    out: &PathBuf,
+    out: &std::path::Path,
     preview: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     let composed = compose_sprite(recipe)?;
-    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+    write_bytes(out, &composed.png_bytes)?;
+    if let Some(preview_path) = preview {
+        write_bytes(preview_path, &composed.preview_png_bytes)?;
+    }
+    println!("{}", serde_json::to_string_pretty(&composed.stats)?);
+    Ok(())
+}
+
+fn write_bytes(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    fs::write(out, &composed.png_bytes)?;
-
-    if let Some(preview_path) = preview {
-        if let Some(parent) = preview_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(preview_path, &composed.preview_png_bytes)?;
-    }
-
-    println!("{}", serde_json::to_string_pretty(&composed.stats)?);
+    fs::write(path, bytes)?;
     Ok(())
 }

@@ -4,3 +4,5 @@ Cargo.lock
 !tests/fixtures/*.png
 out/
 .DS_Store
+.opencode/
+

@@ -1,0 +1,202 @@
+use std::{fs, path::PathBuf};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use pixcraft_core::{PixelCanvas, SpriteRecipe, compose_sprite, list_presets};
+use rmcp::{
+    ErrorData as McpError, ServerHandler, ServiceExt,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router,
+    transport::stdio,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ComposeSpriteParams {
+    #[schemars(description = "Declarative pixel-art recipe")]
+    recipe: SpriteRecipe,
+    #[schemars(description = "Optional path to write the 1x PNG output")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
+    preview_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PreviewPngParams {
+    #[schemars(description = "Path to an existing PNG sprite (<= 256x256)")]
+    path: String,
+    #[schemars(description = "Nearest-neighbor zoom factor (1..=16, default 8)")]
+    scale: Option<u32>,
+    #[schemars(description = "Overlay checkerboard and 1px grid lines (default true)")]
+    draw_grid: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+struct ComposeSummary {
+    stats: pixcraft_core::CanvasStats,
+    output_path: Option<String>,
+    preview_path: Option<String>,
+}
+
+#[derive(Clone)]
+struct PixcraftServer {
+    tool_router: ToolRouter<Self>,
+}
+
+#[tool_router]
+impl PixcraftServer {
+    pub fn new() -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Lists built-in color palette presets (DB16, DB32, PICO-8, GB).
+    #[tool(
+        name = "list_palettes",
+        description = "List built-in pixel-art palette presets and their hex colors"
+    )]
+    async fn list_palettes(&self) -> Result<CallToolResult, McpError> {
+        let json = serde_json::to_string_pretty(&list_presets())
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
+    }
+
+    /// Synthesizes a deterministic, palette-locked sprite from a recipe and returns an 8x vision preview.
+    #[tool(
+        name = "compose_sprite",
+        description = "Compose a palette-locked pixel sprite from geometric ops, apply optional shading and 1px outline, and return an 8x grid preview image"
+    )]
+    async fn compose_sprite_tool(
+        &self,
+        Parameters(params): Parameters<ComposeSpriteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let composed = match compose_sprite(&params.recipe) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &composed.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &composed.preview_png_bytes)?;
+        }
+
+        let summary = ComposeSummary {
+            stats: composed.stats,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let preview_b64 = STANDARD.encode(&composed.preview_png_bytes);
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_b64, "image/png"),
+        ]))
+    }
+
+    /// Loads a sprite PNG and renders an upscaled nearest-neighbor grid preview for vision inspection.
+    #[tool(
+        name = "preview_png",
+        description = "Inspect an existing <=256x256 PNG sprite with nearest-neighbor zoom, grid overlay, and pixel telemetry"
+    )]
+    async fn preview_png(
+        &self,
+        Parameters(params): Parameters<PreviewPngParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let bytes = match fs::read(&params.path) {
+            Ok(b) => b,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "failed to read {}: {err}",
+                    params.path
+                ))]));
+            }
+        };
+
+        let canvas = match PixelCanvas::from_png_bytes(&bytes) {
+            Ok(c) => c,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        let scale = params.scale.unwrap_or(8);
+        let draw_grid = params.draw_grid.unwrap_or(true);
+        let preview = match canvas.upscale_nearest_with_grid(scale, draw_grid) {
+            Ok(p) => p,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+        let preview_png = preview
+            .encode_png()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let stats_json = serde_json::to_string_pretty(&canvas.stats())
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(stats_json),
+            ContentBlock::image(preview_png_b64(&preview_png), "image/png"),
+        ]))
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for PixcraftServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, and preview_png.",
+            )
+    }
+}
+
+fn preview_png_b64(bytes: &[u8]) -> String {
+    STANDARD.encode(bytes)
+}
+
+fn write_file_bytes(path_str: &str, bytes: &[u8]) -> Result<(), McpError> {
+    let path = PathBuf::from(path_str);
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| McpError::internal_error(format!("create_dir_all failed: {e}"), None))?;
+    }
+    fs::write(&path, bytes)
+        .map_err(|e| McpError::internal_error(format!("write failed: {e}"), None))
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let server = PixcraftServer::new();
+    let running = server.serve(stdio()).await?;
+    running.waiting().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_server_registers_all_v01_tools() {
+        let server = PixcraftServer::new();
+        let info = server.get_info();
+        assert!(info.capabilities.tools.is_some());
+        let tool_names: Vec<String> = server
+            .tool_router
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        assert!(tool_names.contains(&"list_palettes".to_string()));
+        assert!(tool_names.contains(&"compose_sprite".to_string()));
+        assert!(tool_names.contains(&"preview_png".to_string()));
+    }
+}

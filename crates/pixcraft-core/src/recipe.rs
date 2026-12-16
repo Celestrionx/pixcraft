@@ -1,0 +1,276 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    CanvasStats, Palette, PaletteSpec, PixError, PixelCanvas,
+    palette::parse_hex_rgba,
+};
+
+/// Color reference either by palette index or explicit hex string.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ColorRef {
+    Index(usize),
+    Hex(String),
+}
+
+impl ColorRef {
+    fn resolve(&self, palette: &Palette) -> Result<[u8; 4], PixError> {
+        match self {
+            Self::Index(idx) => {
+                let [r, g, b] = palette.get(*idx)?;
+                Ok([r, g, b, 255])
+            }
+            Self::Hex(hex) => parse_hex_rgba(hex),
+        }
+    }
+}
+
+/// Declarative drawing primitive executed sequentially onto the sprite buffer.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum DrawOp {
+    Rect {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    Ellipse {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    Capsule {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        radius: f32,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    Line {
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    Points {
+        coords: Vec<[i32; 2]>,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    FloodFill {
+        x: i32,
+        y: i32,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+}
+
+/// Optional directional shading + ordered Bayer dithering step.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct ShadeSpec {
+    #[serde(default = "default_shade_strength")]
+    pub strength: f32,
+    #[serde(default)]
+    pub dither: bool,
+}
+
+/// Optional 1px exterior outline step.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct OutlineSpec {
+    pub color: ColorRef,
+    #[serde(default)]
+    pub eight_way: bool,
+}
+
+/// Declarative sprite synthesis recipe.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct SpriteRecipe {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub palette: PaletteSpec,
+    #[serde(default)]
+    pub mirror_x: bool,
+    pub layers: Vec<DrawOp>,
+    #[serde(default)]
+    pub shade: Option<ShadeSpec>,
+    #[serde(default)]
+    pub outline: Option<OutlineSpec>,
+    #[serde(default = "default_preview_scale")]
+    pub preview_scale: u32,
+}
+
+/// Deterministic synthesis output containing native PNG, 8x preview PNG, and invariants telemetry.
+#[derive(Debug, Clone)]
+pub struct ComposedSprite {
+    pub canvas: PixelCanvas,
+    pub png_bytes: Vec<u8>,
+    pub preview_png_bytes: Vec<u8>,
+    pub stats: CanvasStats,
+}
+
+/// Executes the full deterministic sprite pipeline: draw -> shade -> quantize -> outline -> encode.
+pub fn compose_sprite(recipe: &SpriteRecipe) -> Result<ComposedSprite, PixError> {
+    if recipe.layers.is_empty() {
+        return Err(PixError::InvalidRecipe("layers cannot be empty".into()));
+    }
+    let palette = Palette::resolve(&recipe.palette)?;
+    let mut canvas = PixelCanvas::new(recipe.width, recipe.height)?;
+
+    for op in &recipe.layers {
+        apply_op(&mut canvas, op, &palette, recipe.mirror_x)?;
+    }
+
+    if let Some(shade) = &recipe.shade {
+        canvas.apply_directional_shading(shade.strength, shade.dither);
+    }
+
+    canvas.quantize_and_binarize(&palette, 128);
+
+    if let Some(outline) = &recipe.outline {
+        let raw = outline.color.resolve(&palette)?;
+        let snapped = palette.nearest_rgb([raw[0], raw[1], raw[2]]);
+        canvas.apply_outline([snapped[0], snapped[1], snapped[2], 255], outline.eight_way);
+    }
+
+    let png_bytes = canvas.encode_png()?;
+    let preview = canvas.upscale_nearest_with_grid(recipe.preview_scale, true)?;
+    let preview_png_bytes = preview.encode_png()?;
+    let stats = canvas.stats();
+
+    Ok(ComposedSprite {
+        canvas,
+        png_bytes,
+        preview_png_bytes,
+        stats,
+    })
+}
+
+/// Built-in 16x16 knight-helm demo recipe for quick CLI/test verification.
+pub fn demo_sprite_recipe() -> SpriteRecipe {
+    SpriteRecipe {
+        width: 16,
+        height: 16,
+        palette: PaletteSpec::Preset("db16".to_string()),
+        mirror_x: true,
+        layers: vec![
+            // Plume
+            DrawOp::Capsule {
+                x0: 7,
+                y0: 2,
+                x1: 7,
+                y1: 4,
+                radius: 1.4,
+                color: ColorRef::Index(6),
+                mirror_x: None,
+            },
+            // Helmet dome
+            DrawOp::Ellipse {
+                x: 3,
+                y: 4,
+                w: 10,
+                h: 9,
+                color: ColorRef::Index(10),
+                mirror_x: None,
+            },
+            // Visor slit
+            DrawOp::Rect {
+                x: 5,
+                y: 8,
+                w: 3,
+                h: 2,
+                color: ColorRef::Index(0),
+                mirror_x: None,
+            },
+            // Gold trim
+            DrawOp::Rect {
+                x: 4,
+                y: 11,
+                w: 4,
+                h: 2,
+                color: ColorRef::Index(14),
+                mirror_x: None,
+            },
+        ],
+        shade: Some(ShadeSpec {
+            strength: 0.7,
+            dither: false,
+        }),
+        outline: Some(OutlineSpec {
+            color: ColorRef::Index(0),
+            eight_way: false,
+        }),
+        preview_scale: 8,
+    }
+}
+
+fn apply_op(
+    canvas: &mut PixelCanvas,
+    op: &DrawOp,
+    palette: &Palette,
+    default_mirror: bool,
+) -> Result<(), PixError> {
+    match op {
+        DrawOp::Rect { x, y, w, h, color, mirror_x } => {
+            let rgba = color.resolve(palette)?;
+            canvas.fill_rect(*x, *y, *w, *h, rgba, mirror_x.unwrap_or(default_mirror));
+        }
+        DrawOp::Ellipse { x, y, w, h, color, mirror_x } => {
+            let rgba = color.resolve(palette)?;
+            canvas.draw_ellipse(*x, *y, *w, *h, rgba, mirror_x.unwrap_or(default_mirror));
+        }
+        DrawOp::Capsule { x0, y0, x1, y1, radius, color, mirror_x } => {
+            let rgba = color.resolve(palette)?;
+            canvas.draw_capsule(
+                *x0,
+                *y0,
+                *x1,
+                *y1,
+                *radius,
+                rgba,
+                mirror_x.unwrap_or(default_mirror),
+            );
+        }
+        DrawOp::Line { x0, y0, x1, y1, color, mirror_x } => {
+            let rgba = color.resolve(palette)?;
+            canvas.draw_line(*x0, *y0, *x1, *y1, rgba, mirror_x.unwrap_or(default_mirror));
+        }
+        DrawOp::Points { coords, color, mirror_x } => {
+            let rgba = color.resolve(palette)?;
+            let m = mirror_x.unwrap_or(default_mirror);
+            for &[x, y] in coords {
+                canvas.set_pixel(x, y, rgba, m);
+            }
+        }
+        DrawOp::FloodFill { x, y, color, mirror_x } => {
+            let rgba = color.resolve(palette)?;
+            canvas.flood_fill(*x, *y, rgba, mirror_x.unwrap_or(default_mirror));
+        }
+    }
+    Ok(())
+}
+
+fn default_shade_strength() -> f32 {
+    0.6
+}
+
+fn default_preview_scale() -> u32 {
+    8
+}

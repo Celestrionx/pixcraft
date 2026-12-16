@@ -2,8 +2,8 @@ use std::{fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
-    PixelCanvas, SpriteRecipe, WangAtlasMeta, WangSpec, build_wang_tileset, compose_sprite,
-    list_presets,
+    PixelCanvas, SpriteRecipe, SpriteSheetMeta, VoxelRecipe, WangAtlasMeta, WangSpec,
+    build_wang_tileset, compose_sprite, list_presets, render_turnaround,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -47,6 +47,18 @@ struct BuildWangParams {
     meta_path: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RenderTurnaroundParams {
+    #[schemars(description = "3D box-rig turnaround and animation keyframe specification")]
+    recipe: VoxelRecipe,
+    #[schemars(description = "Optional path to write the 1x packed sprite sheet PNG")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the upscaled grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot SpriteFrames/Atlas JSON metadata")]
+    meta_path: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct ComposeSummary {
     stats: pixcraft_core::CanvasStats,
@@ -58,6 +70,15 @@ struct ComposeSummary {
 struct WangSummary {
     stats: pixcraft_core::CanvasStats,
     meta: WangAtlasMeta,
+    output_path: Option<String>,
+    preview_path: Option<String>,
+    meta_path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct TurnaroundSummary {
+    stats: pixcraft_core::CanvasStats,
+    meta: SpriteSheetMeta,
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
@@ -214,6 +235,51 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&tileset.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Renders a 4- or 8-direction animated turnaround sprite sheet from a 3D box-rig recipe.
+    #[tool(
+        name = "render_turnaround",
+        description = "Render a 4- or 8-direction animated voxel/box-rig sprite sheet PNG with Godot frame metadata and grid preview"
+    )]
+    async fn render_turnaround_tool(
+        &self,
+        Parameters(params): Parameters<RenderTurnaroundParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let sheet = match render_turnaround(&params.recipe) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &sheet.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &sheet.preview_png_bytes)?;
+        }
+
+        let summary = TurnaroundSummary {
+            stats: sheet.stats,
+            meta: sheet.meta,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&sheet.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -222,7 +288,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, and preview_png.",
             )
     }
 }
@@ -267,6 +333,7 @@ mod tests {
         assert!(tool_names.contains(&"list_palettes".to_string()));
         assert!(tool_names.contains(&"compose_sprite".to_string()));
         assert!(tool_names.contains(&"build_wang_tileset".to_string()));
+        assert!(tool_names.contains(&"render_turnaround".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

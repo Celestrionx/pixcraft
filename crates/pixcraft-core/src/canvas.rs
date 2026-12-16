@@ -4,8 +4,10 @@ use image::{ImageEncoder, codecs::png::PngEncoder};
 
 use crate::{Palette, PixError, palette::format_hex_rgb};
 
-/// Maximum canvas dimension permitted in v0.1 to enforce pixel-art scale discipline.
+/// Maximum single-sprite dimension permitted in v0.1+ to enforce pixel-art scale discipline.
 pub const MAX_CANVAS_DIM: u32 = 256;
+/// Maximum packed sprite-sheet dimension permitted across multi-dir/multi-frame atlases.
+pub const MAX_SHEET_DIM: u32 = 1024;
 
 const BAYER_4X4: [[u8; 4]; 4] = [
     [0, 8, 2, 10],
@@ -23,9 +25,18 @@ pub struct PixelCanvas {
 }
 
 impl PixelCanvas {
-    /// Creates a transparent canvas of `width x height`.
+    /// Creates a transparent canvas of `width x height` (capped at `MAX_CANVAS_DIM`).
     pub fn new(width: u32, height: u32) -> Result<Self, PixError> {
-        if width == 0 || height == 0 || width > MAX_CANVAS_DIM || height > MAX_CANVAS_DIM {
+        Self::new_bounded(width, height, MAX_CANVAS_DIM)
+    }
+
+    /// Creates a transparent packed sprite-sheet canvas up to `MAX_SHEET_DIM`.
+    pub fn new_sheet(width: u32, height: u32) -> Result<Self, PixError> {
+        Self::new_bounded(width, height, MAX_SHEET_DIM)
+    }
+
+    fn new_bounded(width: u32, height: u32, max_dim: u32) -> Result<Self, PixError> {
+        if width == 0 || height == 0 || width > max_dim || height > max_dim {
             return Err(PixError::InvalidDimensions { width, height });
         }
         Ok(Self {
@@ -33,6 +44,18 @@ impl PixelCanvas {
             height,
             pixels: vec![[0, 0, 0, 0]; (width * height) as usize],
         })
+    }
+
+    /// Blits all pixels from `src` into `self` starting at `(dst_x, dst_y)`.
+    pub fn blit(&mut self, src: &Self, dst_x: u32, dst_y: u32) {
+        for sy in 0..src.height {
+            for sx in 0..src.width {
+                let px = src.pixels[(sy * src.width + sx) as usize];
+                if px[3] > 0 {
+                    self.write_raw((dst_x + sx) as i32, (dst_y + sy) as i32, px);
+                }
+            }
+        }
     }
 
     /// Creates an unconstrained internal buffer for nearest-neighbor preview upscaling.

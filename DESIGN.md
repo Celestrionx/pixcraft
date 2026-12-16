@@ -10,6 +10,7 @@ Agent (Claude / Cursor / Codex)
                                   ├─ Primitives & SDF (rect, ellipse, capsule, line, dither)
                                   ├─ Post-Process (inter-layer contact shadows, 1px outline)
                                   ├─ Wang Autotiler (cardinal16 + blob47 Godot TileSet atlas)
+                                  ├─ CPU Voxel Raycaster (4/8-dir turnaround + keyframe packer)
                                   └─ Preview & Export (PNG, nearest-neighbor grid PNG, JSON)
 pixcraft-cli (local dev) ─────────┘
 ```
@@ -24,5 +25,4 @@ pixcraft-cli (local dev) ─────────┘
 ## 3. Explicit Non-Goals (Current)
 - Diffusion / neural image generation or external LLM API calls.
 - Headless OpenGL/Vulkan/WebGL GPU dependencies.
-- 4/8-direction CPU voxel turnarounds (deferred to v0.3+).
 - Web canvas UI, auth, or SaaS billing.

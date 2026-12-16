@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use pixcraft_core::{
-    BIT_E, BIT_N, BIT_S, BIT_W, ColorRef, DrawOp, OutlineSpec, Palette, PaletteSpec, PixError,
-    PixelCanvas, ShadeSpec, SpriteRecipe, WangLayout, build_wang_tileset, canonical_masks,
-    compose_sprite, demo_sprite_recipe, demo_wang_spec, list_presets,
+    BIT_E, BIT_N, BIT_S, BIT_W, ColorRef, DirectionMode, DrawOp, OutlineSpec, Palette,
+    PaletteSpec, PixError, PixelCanvas, ShadeSpec, SpriteRecipe, WangLayout, build_wang_tileset,
+    canonical_masks, compose_sprite, demo_sprite_recipe, demo_voxel_recipe, demo_wang_spec,
+    list_presets, render_turnaround,
 };
 
 #[test]
@@ -226,4 +227,54 @@ fn wang_autotiles_enforce_canonical_counts_palette_and_flush_edges() {
         assert_eq!(tileset.canvas.get_pixel(ox, oy + i).unwrap()[3], 255);
         assert_eq!(tileset.canvas.get_pixel(ox + 15, oy + i).unwrap()[3], 255);
     }
+}
+
+#[test]
+fn voxel_turnaround_renders_four_and_eight_dirs_with_palette_and_alpha_invariants() {
+    let four = render_turnaround(&demo_voxel_recipe()).expect("4-dir turnaround renders");
+    assert_eq!(four.meta.columns, 4);
+    assert_eq!(four.meta.rows, 4);
+    assert_eq!(four.meta.frames.len(), 16);
+    assert_eq!(four.canvas.width(), 96);
+    assert_eq!(four.canvas.height(), 96);
+
+    let palette = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
+    let allowed: HashSet<[u8; 3]> = (0..palette.len())
+        .map(|i| palette.get(i).unwrap())
+        .collect();
+    for px in four.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    let slice_region = |ox: i32, oy: i32| -> Vec<[u8; 4]> {
+        let mut out = Vec::with_capacity(24 * 24);
+        for y in oy..oy + 24 {
+            for x in ox..ox + 24 {
+                out.push(four.canvas.get_pixel(x, y).unwrap());
+            }
+        }
+        out
+    };
+
+    // Asymmetric knight: South (row 0, visor+shield+sword) must differ from North (row 2, red cape)
+    let south_slice = slice_region(0, 0);
+    let north_slice = slice_region(0, 48);
+    assert_ne!(south_slice, north_slice);
+
+    // Walk frame 1 (col 1) must differ from idle (col 0)
+    let walk1_slice = slice_region(24, 0);
+    assert_ne!(south_slice, walk1_slice);
+
+    // 8-direction mode must yield 8 rows x 4 cols = 32 frames
+    let mut eight_recipe = demo_voxel_recipe();
+    eight_recipe.directions = DirectionMode::EightDir;
+    let eight = render_turnaround(&eight_recipe).expect("8-dir turnaround renders");
+    assert_eq!(eight.meta.rows, 8);
+    assert_eq!(eight.meta.columns, 4);
+    assert_eq!(eight.meta.frames.len(), 32);
+    assert_eq!(eight.canvas.width(), 96);
+    assert_eq!(eight.canvas.height(), 192);
 }

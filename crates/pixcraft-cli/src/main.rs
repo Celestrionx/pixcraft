@@ -3,8 +3,9 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    SpriteRecipe, WangLayout, WangSpec, build_wang_tileset, compose_sprite, demo_sprite_recipe,
-    demo_wang_spec, list_presets,
+    DirectionMode, SpriteRecipe, VoxelRecipe, WangLayout, WangSpec, build_wang_tileset,
+    compose_sprite, demo_sprite_recipe, demo_voxel_recipe, demo_wang_spec, list_presets,
+    render_turnaround,
 };
 
 #[derive(Parser)]
@@ -18,6 +19,12 @@ struct Cli {
 enum CliWangLayout {
     Cardinal16,
     Blob47,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliDirMode {
+    Four,
+    Eight,
 }
 
 #[derive(Subcommand)]
@@ -46,6 +53,19 @@ enum Command {
         layout: Option<CliWangLayout>,
         #[arg(long)]
         tile_size: Option<u32>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
+    },
+    /// Render a 4- or 8-direction animated voxel turnaround sprite sheet.
+    Turnaround {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        dirs: Option<CliDirMode>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -116,6 +136,46 @@ fn main() -> anyhow::Result<()> {
                     "tile_count": tileset.meta.tile_count,
                     "columns": tileset.meta.columns,
                     "rows": tileset.meta.rows,
+                }))?
+            );
+        }
+        Command::Turnaround {
+            spec,
+            dirs,
+            out,
+            preview,
+            meta,
+        } => {
+            let mut voxel_recipe: VoxelRecipe = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path)
+                        .with_context(|| format!("failed reading voxel recipe {}", path.display()))?;
+                    serde_json::from_str(&raw).context("failed parsing VoxelRecipe JSON")?
+                }
+                None => demo_voxel_recipe(),
+            };
+            if let Some(d) = dirs {
+                voxel_recipe.directions = match d {
+                    CliDirMode::Four => DirectionMode::FourDir,
+                    CliDirMode::Eight => DirectionMode::EightDir,
+                };
+            }
+            let sheet = render_turnaround(&voxel_recipe)?;
+            write_bytes(&out, &sheet.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &sheet.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&sheet.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": sheet.stats,
+                    "columns": sheet.meta.columns,
+                    "rows": sheet.meta.rows,
+                    "frame_count": sheet.meta.frames.len(),
                 }))?
             );
         }

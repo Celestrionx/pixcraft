@@ -139,7 +139,7 @@ pub fn compose_sprite(recipe: &SpriteRecipe) -> Result<ComposedSprite, PixError>
     }
 
     if let Some(shade) = &recipe.shade {
-        canvas.apply_directional_shading(shade.strength, shade.dither);
+        canvas.apply_directional_shading(&palette, shade.strength, shade.dither);
     }
 
     canvas.quantize_and_binarize(&palette, 128);
@@ -171,13 +171,13 @@ pub fn demo_sprite_recipe() -> SpriteRecipe {
         palette: PaletteSpec::Preset("db16".to_string()),
         mirror_x: true,
         layers: vec![
-            // Plume
+            // Plume (starts at y=1 so 1px top outline sits cleanly at y=0)
             DrawOp::Capsule {
                 x0: 7,
                 y0: 2,
                 x1: 7,
                 y1: 4,
-                radius: 1.4,
+                radius: 1.1,
                 color: ColorRef::Index(6),
                 mirror_x: None,
             },
@@ -202,7 +202,7 @@ pub fn demo_sprite_recipe() -> SpriteRecipe {
             // Gold trim
             DrawOp::Rect {
                 x: 4,
-                y: 11,
+                y: 12,
                 w: 4,
                 h: 2,
                 color: ColorRef::Index(14),

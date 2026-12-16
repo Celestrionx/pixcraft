@@ -83,11 +83,7 @@ impl Palette {
         let mut best_dist = u64::MAX;
 
         for &candidate in &self.colors {
-            let dr = i64::from(rgb[0]) - i64::from(candidate[0]);
-            let dg = i64::from(rgb[1]) - i64::from(candidate[1]);
-            let db = i64::from(rgb[2]) - i64::from(candidate[2]);
-            // Weighted green emphasis preserves hue/luminance perception better than raw Euclidean.
-            let dist = (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u64;
+            let dist = weighted_rgb_dist(rgb, candidate);
             if dist < best_dist {
                 best_dist = dist;
                 best = candidate;
@@ -95,6 +91,99 @@ impl Palette {
         }
         best
     }
+
+    /// Steps a color along a hue-safe highlight (`step > 0`) or shadow (`step < 0`) ramp
+    /// strictly within the active palette.
+    pub fn shade_rgb(&self, rgb: [u8; 3], step: i8) -> [u8; 3] {
+        let base = self.nearest_rgb(rgb);
+        if step == 0 {
+            return base;
+        }
+
+        if let Some(curated) = curated_ramp_step(base, step)
+            && self.colors.contains(&curated)
+        {
+            return curated;
+        }
+
+        let base_luma = luma(base);
+        let mut best = None;
+        let mut best_score = u64::MAX;
+
+        for &candidate in &self.colors {
+            if candidate == base {
+                continue;
+            }
+            let cand_luma = luma(candidate);
+            let valid_dir = if step > 0 {
+                cand_luma > base_luma + 10_000
+            } else {
+                cand_luma + 10_000 < base_luma
+            };
+            if !valid_dir {
+                continue;
+            }
+
+            let dist = weighted_rgb_dist(base, candidate);
+            if dist < best_score {
+                best_score = dist;
+                best = Some(candidate);
+            }
+        }
+
+        // Guard against wildly clashing jumps in tiny custom palettes.
+        match best {
+            Some(c) if best_score <= 160_000 => c,
+            _ => base,
+        }
+    }
+}
+
+fn weighted_rgb_dist(a: [u8; 3], b: [u8; 3]) -> u64 {
+    let dr = i64::from(a[0]) - i64::from(b[0]);
+    let dg = i64::from(a[1]) - i64::from(b[1]);
+    let db = i64::from(a[2]) - i64::from(b[2]);
+    // Weighted green emphasis preserves hue/luminance perception better than raw Euclidean.
+    (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u64
+}
+
+fn luma(rgb: [u8; 3]) -> i64 {
+    299 * i64::from(rgb[0]) + 587 * i64::from(rgb[1]) + 114 * i64::from(rgb[2])
+}
+
+/// Curated hue-shifted ramps `[shadow, base, highlight]` for built-in palettes.
+fn curated_ramp_step(base: [u8; 3], step: i8) -> Option<[u8; 3]> {
+    const RAMPS: &[([u8; 3], [u8; 3], [u8; 3])] = &[
+        // DB16
+        ([0x14, 0x0c, 0x1c], [0x14, 0x0c, 0x1c], [0x44, 0x24, 0x34]),
+        ([0x14, 0x0c, 0x1c], [0x44, 0x24, 0x34], [0x85, 0x4c, 0x30]),
+        ([0x14, 0x0c, 0x1c], [0x30, 0x34, 0x6d], [0x59, 0x7d, 0xce]),
+        ([0x14, 0x0c, 0x1c], [0x4e, 0x4a, 0x4e], [0x85, 0x95, 0xa1]),
+        ([0x44, 0x24, 0x34], [0x85, 0x4c, 0x30], [0xd2, 0x7d, 0x2c]),
+        ([0x14, 0x0c, 0x1c], [0x34, 0x65, 0x24], [0x6d, 0xaa, 0x2c]),
+        ([0x44, 0x24, 0x34], [0xd0, 0x46, 0x48], [0xd2, 0x7d, 0x2c]),
+        ([0x4e, 0x4a, 0x4e], [0x75, 0x71, 0x61], [0xd2, 0xaa, 0x99]),
+        ([0x30, 0x34, 0x6d], [0x59, 0x7d, 0xce], [0x6d, 0xc2, 0xca]),
+        ([0x85, 0x4c, 0x30], [0xd2, 0x7d, 0x2c], [0xda, 0xd4, 0x5e]),
+        ([0x4e, 0x4a, 0x4e], [0x85, 0x95, 0xa1], [0xde, 0xee, 0xd6]),
+        ([0x34, 0x65, 0x24], [0x6d, 0xaa, 0x2c], [0xda, 0xd4, 0x5e]),
+        ([0x85, 0x4c, 0x30], [0xd2, 0xaa, 0x99], [0xde, 0xee, 0xd6]),
+        ([0x59, 0x7d, 0xce], [0x6d, 0xc2, 0xca], [0xde, 0xee, 0xd6]),
+        ([0xd2, 0x7d, 0x2c], [0xda, 0xd4, 0x5e], [0xde, 0xee, 0xd6]),
+        ([0x85, 0x95, 0xa1], [0xde, 0xee, 0xd6], [0xde, 0xee, 0xd6]),
+        // PICO-8 key tones
+        ([0x1d, 0x2b, 0x53], [0x29, 0xad, 0xff], [0xff, 0xf1, 0xe8]),
+        ([0x7e, 0x25, 0x53], [0xff, 0x00, 0x4d], [0xff, 0xa3, 0x00]),
+        ([0x00, 0x87, 0x51], [0x00, 0xe4, 0x36], [0xff, 0xec, 0x27]),
+        ([0x5f, 0x57, 0x4f], [0xc2, 0xc3, 0xc7], [0xff, 0xf1, 0xe8]),
+        ([0xab, 0x52, 0x36], [0xff, 0xcc, 0xaa], [0xff, 0xf1, 0xe8]),
+        ([0x5f, 0x57, 0x4f], [0x83, 0x76, 0x9c], [0xc2, 0xc3, 0xc7]),
+    ];
+
+    RAMPS
+        .iter()
+        .find(|(_, b, _)| *b == base)
+        .map(|(shadow, _, highlight)| if step > 0 { *highlight } else { *shadow })
 }
 
 /// Lists all built-in palette presets with their hex definitions.

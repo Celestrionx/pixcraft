@@ -217,8 +217,8 @@ impl PixelCanvas {
         }
     }
 
-    /// Applies directional top-left lighting & optional Bayer 4x4 dithering to opaque pixels.
-    pub fn apply_directional_shading(&mut self, strength: f32, dither: bool) {
+    /// Applies palette-ramp directional lighting and optional Bayer 4x4 shadow dithering.
+    pub fn apply_directional_shading(&mut self, palette: &Palette, strength: f32, dither: bool) {
         if strength <= 0.0 {
             return;
         }
@@ -226,6 +226,9 @@ impl PixelCanvas {
         let copy = self.pixels.clone();
         let w = self.width as i32;
         let h = self.height as i32;
+        let is_empty = |px: i32, py: i32| -> bool {
+            px < 0 || py < 0 || px >= w || py >= h || copy[(py * w + px) as usize][3] == 0
+        };
 
         for y in 0..h {
             for x in 0..w {
@@ -234,28 +237,25 @@ impl PixelCanvas {
                 if px[3] == 0 {
                     continue;
                 }
-                let top_empty = y == 0 || copy[((y - 1) * w + x) as usize][3] == 0;
-                let left_empty = x == 0 || copy[(y * w + (x - 1)) as usize][3] == 0;
-                let bottom_empty = y + 1 >= h || copy[((y + 1) * w + x) as usize][3] == 0;
-                let right_empty = x + 1 >= w || copy[(y * w + (x + 1)) as usize][3] == 0;
 
-                let mut delta = 0.0_f32;
-                if top_empty || left_empty {
-                    delta += 36.0 * s;
-                }
-                if bottom_empty || right_empty {
-                    delta -= 42.0 * s;
-                }
-                if dither {
-                    let threshold = (f32::from(BAYER_4X4[(y as usize) & 3][(x as usize) & 3]) / 16.0) - 0.5;
-                    delta += threshold * 24.0 * s;
-                }
-                self.pixels[idx] = [
-                    (f32::from(px[0]) + delta).clamp(0.0, 255.0).round() as u8,
-                    (f32::from(px[1]) + delta).clamp(0.0, 255.0).round() as u8,
-                    (f32::from(px[2]) + delta).clamp(0.0, 255.0).round() as u8,
-                    px[3],
-                ];
+                let top_left = is_empty(x, y - 1) || is_empty(x - 1, y);
+                let bottom_right = is_empty(x, y + 1) || is_empty(x + 1, y);
+                let inner_shadow_band = dither && (is_empty(x, y + 2) || is_empty(x + 2, y));
+
+                let dither_shadow = inner_shadow_band
+                    && BAYER_4X4[(y as usize) & 3][(x as usize) & 3] < (s * 10.0).round() as u8;
+
+                let step = if top_left && !bottom_right && s >= 0.25 {
+                    1
+                } else if (bottom_right && !top_left && s >= 0.25) || dither_shadow {
+                    -1
+                } else {
+                    0
+                };
+
+                let base = palette.nearest_rgb([px[0], px[1], px[2]]);
+                let shaded = palette.shade_rgb(base, step);
+                self.pixels[idx] = [shaded[0], shaded[1], shaded[2], px[3]];
             }
         }
     }

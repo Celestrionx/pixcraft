@@ -120,3 +120,19 @@ fn rejects_invalid_inputs() {
     ));
     assert_eq!(list_presets().len(), 4);
 }
+
+#[test]
+fn palette_ramps_preserve_hue_and_demo_top_outline_is_unclipped() {
+    let db16 = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
+    // Steel (#8595a1) shadows to charcoal (#4e4a4e) and highlights to cream (#deeed6), never olive (#757161)
+    assert_eq!(db16.shade_rgb([0x85, 0x95, 0xa1], -1), [0x4e, 0x4a, 0x4e]);
+    assert_eq!(db16.shade_rgb([0x85, 0x95, 0xa1], 1), [0xde, 0xee, 0xd6]);
+    // Cork (#854c30) shadows to maroon (#442434)
+    assert_eq!(db16.shade_rgb([0x85, 0x4c, 0x30], -1), [0x44, 0x24, 0x34]);
+
+    let demo = compose_sprite(&demo_sprite_recipe()).unwrap();
+    assert!(!demo.stats.palette_colors_used.contains(&"#757161".to_string()));
+    // Plume apex at x=7, y=1 must have its 1px outline intact at x=7, y=0
+    assert_eq!(demo.canvas.get_pixel(7, 0), Some([0x14, 0x0c, 0x1c, 0xff]));
+    assert_ne!(demo.canvas.get_pixel(7, 1), Some([0x14, 0x0c, 0x1c, 0xff]));
+}

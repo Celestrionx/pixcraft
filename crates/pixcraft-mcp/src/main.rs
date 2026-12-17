@@ -2,8 +2,9 @@ use std::{fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
-    PixelCanvas, SpriteRecipe, SpriteSheetMeta, VoxelRecipe, WangAtlasMeta, WangSpec,
-    build_wang_tileset, compose_sprite, list_presets, render_turnaround,
+    NineSliceMeta, PixelCanvas, SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe,
+    WangAtlasMeta, WangSpec, build_ui_panel, build_wang_tileset, compose_sprite, list_presets,
+    render_turnaround,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -59,6 +60,18 @@ struct RenderTurnaroundParams {
     meta_path: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct BuildUiPanelParams {
+    #[schemars(description = "9-slice pixel-art UI panel, button, slot, or gauge frame spec")]
+    spec: UiPanelSpec,
+    #[schemars(description = "Optional path to write the 1x PNG output")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the upscaled grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 9-slice margin metadata JSON")]
+    meta_path: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct ComposeSummary {
     stats: pixcraft_core::CanvasStats,
@@ -76,9 +89,28 @@ struct WangSummary {
 }
 
 #[derive(Debug, Serialize)]
+struct TurnaroundLayerSummary {
+    layer: String,
+    stats: pixcraft_core::CanvasStats,
+    output_path: Option<String>,
+    preview_path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct TurnaroundSummary {
     stats: pixcraft_core::CanvasStats,
     meta: SpriteSheetMeta,
+    output_path: Option<String>,
+    preview_path: Option<String>,
+    meta_path: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    layers: Vec<TurnaroundLayerSummary>,
+}
+
+#[derive(Debug, Serialize)]
+struct UiPanelSummary {
+    stats: pixcraft_core::CanvasStats,
+    meta: NineSliceMeta,
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
@@ -259,12 +291,37 @@ impl PixcraftServer {
             write_file_bytes(prev, &sheet.preview_png_bytes)?;
         }
 
+        let mut layer_summaries = Vec::with_capacity(sheet.layers.len());
+        for layer in &sheet.layers {
+            let l_out = params
+                .output_path
+                .as_deref()
+                .map(|p| suffixed_path(p, &layer.layer));
+            if let Some(path) = &l_out {
+                write_file_bytes(path, &layer.png_bytes)?;
+            }
+            let l_prev = params
+                .preview_path
+                .as_deref()
+                .map(|p| suffixed_path(p, &layer.layer));
+            if let Some(path) = &l_prev {
+                write_file_bytes(path, &layer.preview_png_bytes)?;
+            }
+            layer_summaries.push(TurnaroundLayerSummary {
+                layer: layer.layer.clone(),
+                stats: layer.stats.clone(),
+                output_path: l_out,
+                preview_path: l_prev,
+            });
+        }
+
         let summary = TurnaroundSummary {
             stats: sheet.stats,
             meta: sheet.meta,
             output_path: params.output_path,
             preview_path: params.preview_path,
             meta_path: params.meta_path.clone(),
+            layers: layer_summaries,
         };
         let summary_json = serde_json::to_string_pretty(&summary)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -280,6 +337,51 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&sheet.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Synthesizes a 9-slice pixel-art UI panel, button, slot, or gauge frame with Godot patch margins.
+    #[tool(
+        name = "build_ui_panel",
+        description = "Generate a palette-locked 9-slice pixel-art UI panel, beveled button, recessed slot, or gauge frame PNG with Godot NinePatchRect/StyleBoxTexture margins"
+    )]
+    async fn build_ui_panel_tool(
+        &self,
+        Parameters(params): Parameters<BuildUiPanelParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let panel = match build_ui_panel(&params.spec) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &panel.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &panel.preview_png_bytes)?;
+        }
+
+        let summary = UiPanelSummary {
+            stats: panel.stats,
+            meta: panel.meta,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&panel.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -288,9 +390,24 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, and preview_png.",
             )
     }
+}
+
+fn suffixed_path(base: &str, suffix: &str) -> String {
+    let path = PathBuf::from(base);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sprite");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png");
+    path.with_file_name(format!("{stem}_{suffix}.{ext}"))
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn preview_png_b64(bytes: &[u8]) -> String {
@@ -334,6 +451,7 @@ mod tests {
         assert!(tool_names.contains(&"compose_sprite".to_string()));
         assert!(tool_names.contains(&"build_wang_tileset".to_string()));
         assert!(tool_names.contains(&"render_turnaround".to_string()));
+        assert!(tool_names.contains(&"build_ui_panel".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

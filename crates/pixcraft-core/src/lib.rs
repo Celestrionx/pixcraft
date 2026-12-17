@@ -2,6 +2,7 @@
 
 pub mod canvas;
 pub mod error;
+pub mod fx;
 pub mod palette;
 pub mod recipe;
 pub mod ui;
@@ -10,6 +11,7 @@ pub mod wang;
 
 pub use canvas::{CanvasStats, PixelCanvas};
 pub use error::PixError;
+pub use fx::{FxFrameMeta, FxOutput, FxSheetMeta, FxSpec, FxStyle, build_fx_sheet, demo_fx_spec};
 pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};
 pub use recipe::{
     ColorRef, ComposedSprite, DrawOp, OutlineSpec, ShadeSpec, SpriteRecipe, compose_sprite,
@@ -20,8 +22,9 @@ pub use ui::{
     demo_ui_panel_spec,
 };
 pub use voxel::{
-    AnimFrame, DirectionMode, PartTransform, SheetFrameMeta, SpriteSheetMeta, TurnaroundLayerSheet,
-    TurnaroundSheet, VoxelBox, VoxelRecipe, demo_voxel_recipe, render_turnaround,
+    AnimFrame, ClipMeta, ClipSpec, DirectionMode, Easing, PartTransform, SheetFrameMeta,
+    SpriteSheetMeta, TurnaroundLayerSheet, TurnaroundSheet, VoxelBox, VoxelRecipe,
+    demo_voxel_recipe, render_turnaround,
 };
 pub use wang::{
     BIT_E, BIT_N, BIT_NE, BIT_NW, BIT_S, BIT_SE, BIT_SW, BIT_W, WangAtlasMeta, WangLayout,

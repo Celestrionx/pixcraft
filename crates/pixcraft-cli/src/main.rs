@@ -3,9 +3,10 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    DirectionMode, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec,
-    build_ui_panel, build_wang_tileset, compose_sprite, demo_sprite_recipe, demo_ui_panel_spec,
-    demo_voxel_recipe, demo_wang_spec, list_presets, render_turnaround,
+    DirectionMode, FxSpec, FxStyle, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe,
+    WangLayout, WangSpec, build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite,
+    demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
+    list_presets, render_turnaround,
 };
 
 #[derive(Parser)]
@@ -44,6 +45,20 @@ enum CliUiState {
     Hover,
     Pressed,
     Disabled,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliFxStyle {
+    SlashArc,
+    SpinRing,
+    Shockwave,
+    HitSparks,
+    ProjectileBolt,
+    ExplosionBurst,
+    FlameJet,
+    PoisonCloud,
+    FrostShatter,
+    PortalPulse,
 }
 
 #[derive(Subcommand)]
@@ -100,6 +115,21 @@ enum Command {
         style: Option<CliUiStyle>,
         #[arg(long, value_enum)]
         state: Option<CliUiState>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
+    },
+    /// Generate a procedural 2D multi-frame pixel-art VFX sprite strip + Godot metadata.
+    Fx {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        style: Option<CliFxStyle>,
+        #[arg(long)]
+        frames: Option<u32>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -271,6 +301,56 @@ fn main() -> anyhow::Result<()> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "stats": panel.stats,
                     "meta": panel.meta,
+                }))?
+            );
+        }
+        Command::Fx {
+            spec,
+            style,
+            frames,
+            out,
+            preview,
+            meta,
+        } => {
+            let mut fx_spec: FxSpec = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path)
+                        .with_context(|| format!("failed reading fx spec {}", path.display()))?;
+                    serde_json::from_str(&raw).context("failed parsing FxSpec JSON")?
+                }
+                None => demo_fx_spec(),
+            };
+            if let Some(s) = style {
+                fx_spec.style = match s {
+                    CliFxStyle::SlashArc => FxStyle::SlashArc,
+                    CliFxStyle::SpinRing => FxStyle::SpinRing,
+                    CliFxStyle::Shockwave => FxStyle::Shockwave,
+                    CliFxStyle::HitSparks => FxStyle::HitSparks,
+                    CliFxStyle::ProjectileBolt => FxStyle::ProjectileBolt,
+                    CliFxStyle::ExplosionBurst => FxStyle::ExplosionBurst,
+                    CliFxStyle::FlameJet => FxStyle::FlameJet,
+                    CliFxStyle::PoisonCloud => FxStyle::PoisonCloud,
+                    CliFxStyle::FrostShatter => FxStyle::FrostShatter,
+                    CliFxStyle::PortalPulse => FxStyle::PortalPulse,
+                };
+            }
+            if let Some(f) = frames {
+                fx_spec.frame_count = f;
+            }
+            let fx_out = build_fx_sheet(&fx_spec)?;
+            write_bytes(&out, &fx_out.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &fx_out.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&fx_out.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": fx_out.stats,
+                    "meta": fx_out.meta,
                 }))?
             );
         }

@@ -2,9 +2,9 @@ use std::{fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
-    NineSliceMeta, PixelCanvas, SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe,
-    WangAtlasMeta, WangSpec, build_ui_panel, build_wang_tileset, compose_sprite, list_presets,
-    render_turnaround,
+    FxSheetMeta, FxSpec, NineSliceMeta, PixelCanvas, SpriteRecipe, SpriteSheetMeta, UiPanelSpec,
+    VoxelRecipe, WangAtlasMeta, WangSpec, build_fx_sheet, build_ui_panel, build_wang_tileset,
+    compose_sprite, list_presets, render_turnaround,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -72,6 +72,18 @@ struct BuildUiPanelParams {
     meta_path: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+struct BuildFxSheetParams {
+    #[schemars(description = "Procedural multi-frame 2D VFX sprite-strip specification")]
+    spec: FxSpec,
+    #[schemars(description = "Optional path to write the 1x sprite strip PNG")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the upscaled grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot SpriteFrames/FPS metadata JSON")]
+    meta_path: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct ComposeSummary {
     stats: pixcraft_core::CanvasStats,
@@ -111,6 +123,15 @@ struct TurnaroundSummary {
 struct UiPanelSummary {
     stats: pixcraft_core::CanvasStats,
     meta: NineSliceMeta,
+    output_path: Option<String>,
+    preview_path: Option<String>,
+    meta_path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct FxSheetSummary {
+    stats: pixcraft_core::CanvasStats,
+    meta: FxSheetMeta,
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
@@ -382,6 +403,51 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&panel.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Synthesizes a multi-frame procedural 2D pixel-art VFX sprite strip with Godot clip metadata.
+    #[tool(
+        name = "build_fx_sheet",
+        description = "Generate a palette-locked multi-frame 2D VFX sprite strip (slash_arc, spin_ring, shockwave, hit_sparks, projectile_bolt, explosion_burst, flame_jet, poison_cloud, frost_shatter, portal_pulse) with frame/FPS metadata"
+    )]
+    async fn build_fx_sheet_tool(
+        &self,
+        Parameters(params): Parameters<BuildFxSheetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let fx_out = match build_fx_sheet(&params.spec) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &fx_out.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &fx_out.preview_png_bytes)?;
+        }
+
+        let summary = FxSheetSummary {
+            stats: fx_out.stats,
+            meta: fx_out.meta,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&fx_out.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -390,7 +456,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, and preview_png.",
             )
     }
 }
@@ -452,6 +518,7 @@ mod tests {
         assert!(tool_names.contains(&"build_wang_tileset".to_string()));
         assert!(tool_names.contains(&"render_turnaround".to_string()));
         assert!(tool_names.contains(&"build_ui_panel".to_string()));
+        assert!(tool_names.contains(&"build_fx_sheet".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

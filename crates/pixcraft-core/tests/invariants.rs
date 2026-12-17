@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
 use pixcraft_core::{
-    BIT_E, BIT_N, BIT_S, BIT_W, ColorRef, DirectionMode, DrawOp, OutlineSpec, Palette,
-    PaletteSpec, PixError, PixelCanvas, ShadeSpec, SpriteRecipe, WangLayout, build_wang_tileset,
-    canonical_masks, compose_sprite, demo_sprite_recipe, demo_voxel_recipe, demo_wang_spec,
-    list_presets, render_turnaround,
+    BIT_E, BIT_N, BIT_S, BIT_W, ColorRef, CornerMotif, DirectionMode, DrawOp, OutlineSpec,
+    Palette, PaletteSpec, PixError, PixelCanvas, ShadeSpec, SpriteRecipe, UiPanelSpec, UiState,
+    UiStyle, WangLayout, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite,
+    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
+    render_turnaround,
 };
 
 #[test]
@@ -328,4 +329,125 @@ fn custom_palette_shading_blocks_cross_hue_bleed() {
         with_slate.shade_rgb([0xcb, 0xd5, 0xe1], -1),
         [0x94, 0xa3, 0xb8]
     );
+}
+
+#[test]
+fn ui_panel_enforces_nine_slice_margins_palette_and_states() {
+    let spec = demo_ui_panel_spec();
+    let panel = build_ui_panel(&spec).expect("demo ui panel builds");
+
+    assert_eq!(panel.canvas.width(), 48);
+    assert_eq!(panel.canvas.height(), 48);
+    assert_eq!(panel.meta.patch_margin_left, 6);
+    assert_eq!(panel.meta.patch_margin_top, 6);
+    assert_eq!(panel.meta.patch_margin_right, 6);
+    assert_eq!(panel.meta.patch_margin_bottom, 6);
+    assert_eq!(panel.meta.content_margin_left, 8);
+    // Chamfered 1px outer corners must be transparent
+    assert_eq!(panel.canvas.get_pixel(0, 0), Some([0, 0, 0, 0]));
+    assert_eq!(panel.canvas.get_pixel(47, 47), Some([0, 0, 0, 0]));
+
+    let palette = Palette::resolve(&spec.palette).unwrap();
+    let allowed: HashSet<[u8; 3]> = (0..palette.len())
+        .map(|i| palette.get(i).unwrap())
+        .collect();
+    for px in panel.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    // BevelButton Normal vs Pressed must invert bevel polarity
+    let mut btn_norm = spec.clone();
+    btn_norm.style = UiStyle::BevelButton;
+    btn_norm.width = 32;
+    btn_norm.height = 20;
+    btn_norm.border = 4;
+    btn_norm.corner_motif = CornerMotif::Rivet;
+    let out_norm = build_ui_panel(&btn_norm).unwrap();
+
+    let mut btn_press = btn_norm.clone();
+    btn_press.state = UiState::Pressed;
+    let out_press = build_ui_panel(&btn_press).unwrap();
+    assert_ne!(out_norm.canvas, out_press.canvas);
+
+    // GaugeFrame without fill_color keeps interior transparent for progress fills
+    let gauge = UiPanelSpec {
+        width: 48,
+        height: 16,
+        border: 4,
+        style: UiStyle::GaugeFrame,
+        state: UiState::Normal,
+        corner_motif: CornerMotif::None,
+        palette: spec.palette.clone(),
+        frame_color: ColorRef::Hex("#4c3a7a".into()),
+        trim_color: Some(ColorRef::Hex("#f5c542".into())),
+        fill_color: None,
+        outline_color: Some(ColorRef::Hex("#0a0812".into())),
+        seed: 1,
+        preview_scale: 4,
+    };
+    let gauge_out = build_ui_panel(&gauge).unwrap();
+    assert_eq!(gauge_out.canvas.get_pixel(24, 8), Some([0, 0, 0, 0]));
+
+    // Rejects borders that leave less than 2px center
+    let mut bad = spec;
+    bad.width = 16;
+    bad.height = 16;
+    bad.border = 8;
+    assert!(matches!(build_ui_panel(&bad), Err(PixError::InvalidRecipe(_))));
+}
+
+#[test]
+fn voxel_turnaround_split_layers_preserves_occlusion_and_silhouette() {
+    let mut recipe = demo_voxel_recipe();
+    recipe.split_layers = true;
+    for part in &mut recipe.parts {
+        part.layer = Some(match part.name.as_str() {
+            "head" | "visor" | "plume" => "head".into(),
+            "sword" | "shield" => "gear".into(),
+            _ => "body".into(),
+        });
+    }
+
+    let sheet = render_turnaround(&recipe).expect("split-layer turnaround renders");
+    assert_eq!(sheet.layers.len(), 3);
+    let layer_names: Vec<&str> = sheet.layers.iter().map(|l| l.layer.as_str()).collect();
+    assert_eq!(layer_names, vec!["body", "gear", "head"]);
+
+    let palette = Palette::resolve(&recipe.palette).unwrap();
+    let allowed: HashSet<[u8; 3]> = (0..palette.len())
+        .map(|i| palette.get(i).unwrap())
+        .collect();
+
+    // Every layer sheet satisfies hard alpha & palette purity, and their pixel union equals combined sheet
+    let total = (sheet.canvas.width() * sheet.canvas.height()) as usize;
+    for idx in 0..total {
+        let x = (idx as u32 % sheet.canvas.width()) as i32;
+        let y = (idx as u32 / sheet.canvas.width()) as i32;
+        let expected = sheet.canvas.get_pixel(x, y).unwrap();
+
+        let mut layer_hits = Vec::new();
+        for layer in &sheet.layers {
+            let px = layer.canvas.get_pixel(x, y).unwrap();
+            assert!(px[3] == 0 || px[3] == 255);
+            if px[3] == 255 {
+                assert!(allowed.contains(&[px[0], px[1], px[2]]));
+                layer_hits.push(px);
+            }
+        }
+
+        if expected[3] == 0 {
+            assert!(layer_hits.is_empty(), "unexpected layer pixel at ({x}, {y})");
+        } else {
+            assert!(!layer_hits.is_empty(), "missing layer pixel at ({x}, {y})");
+            assert!(
+                layer_hits.contains(&expected),
+                "combined pixel {:?} at ({x}, {y}) missing from layers {:?}",
+                expected,
+                layer_hits
+            );
+        }
+    }
 }

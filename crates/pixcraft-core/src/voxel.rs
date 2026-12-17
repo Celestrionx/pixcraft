@@ -20,6 +20,8 @@ pub enum DirectionMode {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct VoxelBox {
     pub name: String,
+    #[serde(default)]
+    pub layer: Option<String>,
     pub center: [f32; 3],
     pub size: [f32; 3],
     pub color: ColorRef,
@@ -64,6 +66,8 @@ pub struct VoxelRecipe {
     pub frames: Vec<AnimFrame>,
     #[serde(default)]
     pub outline: Option<OutlineSpec>,
+    #[serde(default)]
+    pub split_layers: bool,
     #[serde(default = "default_turnaround_preview_scale")]
     pub preview_scale: u32,
 }
@@ -93,6 +97,16 @@ pub struct SpriteSheetMeta {
     pub frames: Vec<SheetFrameMeta>,
 }
 
+/// Per-layer occluded sprite-sheet export for runtime paper-doll tinting.
+#[derive(Debug, Clone)]
+pub struct TurnaroundLayerSheet {
+    pub layer: String,
+    pub canvas: PixelCanvas,
+    pub png_bytes: Vec<u8>,
+    pub preview_png_bytes: Vec<u8>,
+    pub stats: CanvasStats,
+}
+
 /// Deterministic turnaround synthesis output.
 #[derive(Debug, Clone)]
 pub struct TurnaroundSheet {
@@ -101,6 +115,7 @@ pub struct TurnaroundSheet {
     pub preview_png_bytes: Vec<u8>,
     pub stats: CanvasStats,
     pub meta: SpriteSheetMeta,
+    pub layers: Vec<TurnaroundLayerSheet>,
 }
 
 /// Renders a 4- or 8-direction animated turnaround sprite sheet via CPU OBB raycasting.
@@ -128,12 +143,21 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
         None => None,
     };
 
+    let mut layer_names: Vec<String> = Vec::new();
     let mut resolved_parts = Vec::with_capacity(recipe.parts.len());
     for p in &recipe.parts {
         let raw = p.color.resolve(&palette)?;
+        let layer_key = p.layer.clone().unwrap_or_else(|| p.name.clone());
+        let layer_idx = if let Some(idx) = layer_names.iter().position(|n| n == &layer_key) {
+            idx
+        } else {
+            layer_names.push(layer_key);
+            layer_names.len() - 1
+        };
         resolved_parts.push(ResolvedPart {
             box_def: p,
             base_rgb: palette.nearest_rgb([raw[0], raw[1], raw[2]]),
+            layer_idx,
         });
     }
 
@@ -150,12 +174,21 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
     let dirs = direction_angles(recipe.directions);
     let cols = frames.len() as u32;
     let rows = dirs.len() as u32;
-    let mut sheet = PixelCanvas::new_sheet(cols * recipe.frame_width, rows * recipe.frame_height)?;
+    let sheet_w = cols * recipe.frame_width;
+    let sheet_h = rows * recipe.frame_height;
+    let mut sheet = PixelCanvas::new_sheet(sheet_w, sheet_h)?;
+    let mut layer_sheets: Vec<PixelCanvas> = if recipe.split_layers {
+        (0..layer_names.len())
+            .map(|_| PixelCanvas::new_sheet(sheet_w, sheet_h))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
     let mut meta_frames = Vec::with_capacity((cols * rows) as usize);
 
     for (row, &(dir_name, yaw_deg)) in dirs.iter().enumerate() {
         for (col, anim) in frames.iter().enumerate() {
-            let frame_canvas = render_single_frame(
+            let rendered = render_single_frame(
                 recipe.frame_width,
                 recipe.frame_height,
                 yaw_deg,
@@ -164,11 +197,19 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
                 anim,
                 &palette,
                 outline_rgb,
+                if recipe.split_layers {
+                    layer_names.len()
+                } else {
+                    0
+                },
             )?;
 
             let dst_x = col as u32 * recipe.frame_width;
             let dst_y = row as u32 * recipe.frame_height;
-            sheet.blit(&frame_canvas, dst_x, dst_y);
+            sheet.blit(&rendered.combined, dst_x, dst_y);
+            for (li, lcanvas) in rendered.layers.iter().enumerate() {
+                layer_sheets[li].blit(lcanvas, dst_x, dst_y);
+            }
 
             meta_frames.push(SheetFrameMeta {
                 direction: dir_name.to_string(),
@@ -190,6 +231,23 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
     let preview_png_bytes = preview.encode_png()?;
     let stats = sheet.stats();
 
+    let mut layers_out = Vec::with_capacity(layer_sheets.len());
+    for (name, mut lsheet) in layer_names.into_iter().zip(layer_sheets) {
+        lsheet.quantize_and_binarize(&palette, 128);
+        let lpng = lsheet.encode_png()?;
+        let lprev = lsheet
+            .upscale_nearest_with_grid(recipe.preview_scale, true)?
+            .encode_png()?;
+        let lstats = lsheet.stats();
+        layers_out.push(TurnaroundLayerSheet {
+            layer: name,
+            canvas: lsheet,
+            png_bytes: lpng,
+            preview_png_bytes: lprev,
+            stats: lstats,
+        });
+    }
+
     Ok(TurnaroundSheet {
         canvas: sheet,
         png_bytes,
@@ -203,6 +261,7 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
             rows,
             frames: meta_frames,
         },
+        layers: layers_out,
     })
 }
 
@@ -302,6 +361,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
         parts: vec![
             VoxelBox {
                 name: "leg_l".into(),
+                layer: None,
                 center: [-2.0, -5.0, 0.0],
                 size: [2.4, 5.0, 2.6],
                 color: ColorRef::Index(4),
@@ -310,6 +370,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "leg_r".into(),
+                layer: None,
                 center: [2.0, -5.0, 0.0],
                 size: [2.4, 5.0, 2.6],
                 color: ColorRef::Index(4),
@@ -318,6 +379,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "cape".into(),
+                layer: None,
                 center: [0.0, -1.5, -2.8],
                 size: [7.2, 8.2, 1.4],
                 color: ColorRef::Index(6),
@@ -326,6 +388,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "torso".into(),
+                layer: None,
                 center: [0.0, 0.0, 0.0],
                 size: [7.2, 6.2, 4.2],
                 color: ColorRef::Index(10),
@@ -334,6 +397,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "belt".into(),
+                layer: None,
                 center: [0.0, -2.1, 0.1],
                 size: [7.5, 1.6, 4.5],
                 color: ColorRef::Index(14),
@@ -342,6 +406,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "arm_l".into(),
+                layer: None,
                 center: [-4.8, 0.2, 0.0],
                 size: [2.4, 5.2, 2.6],
                 color: ColorRef::Index(10),
@@ -350,6 +415,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "shield".into(),
+                layer: None,
                 center: [-6.4, -0.3, 1.2],
                 size: [1.4, 6.4, 4.8],
                 color: ColorRef::Index(8),
@@ -358,6 +424,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "arm_r".into(),
+                layer: None,
                 center: [4.8, 0.2, 0.0],
                 size: [2.4, 5.2, 2.6],
                 color: ColorRef::Index(10),
@@ -366,6 +433,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "sword".into(),
+                layer: None,
                 center: [5.8, 1.4, 3.6],
                 size: [1.2, 1.4, 7.6],
                 color: ColorRef::Index(15),
@@ -374,6 +442,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "head".into(),
+                layer: None,
                 center: [0.0, 5.6, 0.2],
                 size: [7.6, 6.0, 6.8],
                 color: ColorRef::Index(10),
@@ -382,6 +451,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "visor".into(),
+                layer: None,
                 center: [0.0, 5.2, 3.3],
                 size: [5.4, 1.8, 1.2],
                 color: ColorRef::Index(0),
@@ -390,6 +460,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             },
             VoxelBox {
                 name: "plume".into(),
+                layer: None,
                 center: [0.0, 9.2, -0.4],
                 size: [2.4, 2.4, 4.2],
                 color: ColorRef::Index(6),
@@ -407,6 +478,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             color: ColorRef::Index(0),
             eight_way: false,
         }),
+        split_layers: false,
         preview_scale: 4,
     }
 }
@@ -414,6 +486,12 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
 struct ResolvedPart<'a> {
     box_def: &'a VoxelBox,
     base_rgb: [u8; 3],
+    layer_idx: usize,
+}
+
+struct RenderedFrame {
+    combined: PixelCanvas,
+    layers: Vec<PixelCanvas>,
 }
 
 struct ViewBox {
@@ -442,7 +520,8 @@ fn render_single_frame(
     anim: &AnimFrame,
     palette: &Palette,
     outline: Option<([u8; 3], bool)>,
-) -> Result<PixelCanvas, PixError> {
+    layer_count: usize,
+) -> Result<RenderedFrame, PixError> {
     let cam_rot = Mat3::rot_x(pitch_deg.to_radians()).mul(&Mat3::rot_y(yaw_deg.to_radians()));
     let mut view_boxes = Vec::with_capacity(parts.len());
 
@@ -497,6 +576,10 @@ fn render_single_frame(
     }
 
     let mut canvas = PixelCanvas::new(width, height)?;
+    let mut layer_canvases = (0..layer_count)
+        .map(|_| PixelCanvas::new(width, height))
+        .collect::<Result<Vec<_>, _>>()?;
+
     for py in 0..h {
         for px in 0..w {
             let Some(hit) = hits[py * w + px] else {
@@ -523,15 +606,59 @@ fn render_single_frame(
             }
 
             let rgb = palette.shade_rgb(hit.base_rgb, step);
-            canvas.set_pixel(px as i32, py as i32, [rgb[0], rgb[1], rgb[2], 255], false);
+            let rgba = [rgb[0], rgb[1], rgb[2], 255];
+            canvas.set_pixel(px as i32, py as i32, rgba, false);
+            if !layer_canvases.is_empty() {
+                let li = parts[hit.part_index].layer_idx;
+                layer_canvases[li].set_pixel(px as i32, py as i32, rgba, false);
+            }
         }
     }
 
     if let Some((out_rgb, eight_way)) = outline {
-        canvas.apply_outline([out_rgb[0], out_rgb[1], out_rgb[2], 255], eight_way);
+        let out_rgba = [out_rgb[0], out_rgb[1], out_rgb[2], 255];
+        canvas.apply_outline(out_rgba, eight_way);
+        if !layer_canvases.is_empty() {
+            let offsets: &[(i32, i32)] = if eight_way {
+                &[
+                    (-1, -1), (0, -1), (1, -1),
+                    (-1, 0),           (1, 0),
+                    (-1, 1),  (0, 1),  (1, 1),
+                ]
+            } else {
+                &[(0, -1), (-1, 0), (1, 0), (0, 1)]
+            };
+            let wi = w as i32;
+            let hi = h as i32;
+            for py in 0..hi {
+                for px in 0..wi {
+                    if hits[(py as usize) * w + (px as usize)].is_some() {
+                        continue;
+                    }
+                    for (li, lcanvas) in layer_canvases.iter_mut().enumerate() {
+                        let touches_layer = offsets.iter().any(|&(ox, oy)| {
+                            let nx = px + ox;
+                            let ny = py + oy;
+                            nx >= 0
+                                && ny >= 0
+                                && nx < wi
+                                && ny < hi
+                                && hits[(ny as usize) * w + (nx as usize)]
+                                    .is_some_and(|nh| parts[nh.part_index].layer_idx == li)
+                        });
+                        if touches_layer {
+                            lcanvas.set_pixel(px, py, out_rgba, false);
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    Ok(canvas)
+    Ok(RenderedFrame {
+        combined: canvas,
+        layers: layer_canvases,
+    })
 }
 
 fn intersect_obb(ray_origin: [f32; 3], ray_dir: [f32; 3], vb: &ViewBox) -> Option<(f32, [f32; 3])> {

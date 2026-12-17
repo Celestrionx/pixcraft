@@ -3,9 +3,9 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    DirectionMode, SpriteRecipe, VoxelRecipe, WangLayout, WangSpec, build_wang_tileset,
-    compose_sprite, demo_sprite_recipe, demo_voxel_recipe, demo_wang_spec, list_presets,
-    render_turnaround,
+    DirectionMode, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec,
+    build_ui_panel, build_wang_tileset, compose_sprite, demo_sprite_recipe, demo_ui_panel_spec,
+    demo_voxel_recipe, demo_wang_spec, list_presets, render_turnaround,
 };
 
 #[derive(Parser)]
@@ -25,6 +25,25 @@ enum CliWangLayout {
 enum CliDirMode {
     Four,
     Eight,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliUiStyle {
+    ObsidianGold,
+    CarvedStone,
+    CrimsonBoss,
+    ParchmentMap,
+    RecessedSlot,
+    BevelButton,
+    GaugeFrame,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliUiState {
+    Normal,
+    Hover,
+    Pressed,
+    Disabled,
 }
 
 #[derive(Subcommand)]
@@ -66,6 +85,21 @@ enum Command {
         spec: Option<PathBuf>,
         #[arg(long, value_enum)]
         dirs: Option<CliDirMode>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
+    },
+    /// Build a 9-slice pixel-art UI panel, button, slot, or gauge frame + Godot margins.
+    UiPanel {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        style: Option<CliUiStyle>,
+        #[arg(long, value_enum)]
+        state: Option<CliUiState>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -162,8 +196,16 @@ fn main() -> anyhow::Result<()> {
             }
             let sheet = render_turnaround(&voxel_recipe)?;
             write_bytes(&out, &sheet.png_bytes)?;
-            if let Some(preview_path) = preview {
-                write_bytes(&preview_path, &sheet.preview_png_bytes)?;
+            if let Some(preview_path) = &preview {
+                write_bytes(preview_path, &sheet.preview_png_bytes)?;
+            }
+            for layer in &sheet.layers {
+                let l_out = suffixed_png_path(&out, &layer.layer);
+                write_bytes(&l_out, &layer.png_bytes)?;
+                if let Some(preview_path) = &preview {
+                    let l_prev = suffixed_png_path(preview_path, &layer.layer);
+                    write_bytes(&l_prev, &layer.preview_png_bytes)?;
+                }
             }
             let meta_json = serde_json::to_string_pretty(&sheet.meta)?;
             if let Some(meta_path) = meta {
@@ -176,6 +218,59 @@ fn main() -> anyhow::Result<()> {
                     "columns": sheet.meta.columns,
                     "rows": sheet.meta.rows,
                     "frame_count": sheet.meta.frames.len(),
+                    "layer_count": sheet.layers.len(),
+                }))?
+            );
+        }
+        Command::UiPanel {
+            spec,
+            style,
+            state,
+            out,
+            preview,
+            meta,
+        } => {
+            let mut ui_spec: UiPanelSpec = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path)
+                        .with_context(|| format!("failed reading ui panel spec {}", path.display()))?;
+                    serde_json::from_str(&raw).context("failed parsing UiPanelSpec JSON")?
+                }
+                None => demo_ui_panel_spec(),
+            };
+            if let Some(s) = style {
+                ui_spec.style = match s {
+                    CliUiStyle::ObsidianGold => UiStyle::ObsidianGold,
+                    CliUiStyle::CarvedStone => UiStyle::CarvedStone,
+                    CliUiStyle::CrimsonBoss => UiStyle::CrimsonBoss,
+                    CliUiStyle::ParchmentMap => UiStyle::ParchmentMap,
+                    CliUiStyle::RecessedSlot => UiStyle::RecessedSlot,
+                    CliUiStyle::BevelButton => UiStyle::BevelButton,
+                    CliUiStyle::GaugeFrame => UiStyle::GaugeFrame,
+                };
+            }
+            if let Some(st) = state {
+                ui_spec.state = match st {
+                    CliUiState::Normal => UiState::Normal,
+                    CliUiState::Hover => UiState::Hover,
+                    CliUiState::Pressed => UiState::Pressed,
+                    CliUiState::Disabled => UiState::Disabled,
+                };
+            }
+            let panel = build_ui_panel(&ui_spec)?;
+            write_bytes(&out, &panel.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &panel.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&panel.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": panel.stats,
+                    "meta": panel.meta,
                 }))?
             );
         }
@@ -198,6 +293,18 @@ fn write_composed(
     }
     println!("{}", serde_json::to_string_pretty(&composed.stats)?);
     Ok(())
+}
+
+fn suffixed_png_path(base: &std::path::Path, suffix: &str) -> PathBuf {
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sprite");
+    let ext = base
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("png");
+    base.with_file_name(format!("{stem}_{suffix}.{ext}"))
 }
 
 fn write_bytes(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {

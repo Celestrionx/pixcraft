@@ -1,9 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use pixcraft_core::{
-    BIT_E, BIT_N, BIT_S, BIT_W, ColorRef, CornerMotif, DirectionMode, DrawOp, OutlineSpec,
-    Palette, PaletteSpec, PixError, PixelCanvas, ShadeSpec, SpriteRecipe, UiPanelSpec, UiState,
-    UiStyle, WangLayout, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite,
+    AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
+    Easing, FxStyle, OutlineSpec, Palette, PaletteSpec, PartTransform, PixError, PixelCanvas,
+    ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet,
+    build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_fx_spec,
     demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
     render_turnaround,
 };
@@ -450,4 +451,132 @@ fn voxel_turnaround_split_layers_preserves_occlusion_and_silhouette() {
             );
         }
     }
+}
+
+#[test]
+fn voxel_clips_interpolate_keyframes_and_support_squash_stretch() {
+    let mut recipe = demo_voxel_recipe();
+    recipe.frames.clear();
+    let mut squash = BTreeMap::new();
+    squash.insert(
+        "torso".to_string(),
+        PartTransform {
+            offset: [0.0, -1.0, 0.0],
+            rot_deg: [0.0, 0.0, 0.0],
+            scale: Some([1.3, 0.65, 1.3]),
+        },
+    );
+    let mut stretch = BTreeMap::new();
+    stretch.insert(
+        "torso".to_string(),
+        PartTransform {
+            offset: [0.0, 1.5, 0.0],
+            rot_deg: [12.0, 0.0, 0.0],
+            scale: Some([0.85, 1.35, 0.85]),
+        },
+    );
+    recipe.clips = vec![
+        ClipSpec {
+            name: "bounce".to_string(),
+            fps: 12.0,
+            looping: true,
+            keyframes: vec![
+                AnimFrame {
+                    name: "k0".into(),
+                    transforms: squash,
+                },
+                AnimFrame {
+                    name: "k1".into(),
+                    transforms: stretch,
+                },
+            ],
+            steps_between: 2,
+            easing: Easing::EaseInOut,
+        },
+        ClipSpec {
+            name: "idle".to_string(),
+            fps: 6.0,
+            looping: true,
+            keyframes: vec![AnimFrame {
+                name: "i0".into(),
+                transforms: BTreeMap::new(),
+            }],
+            steps_between: 0,
+            easing: Easing::Linear,
+        },
+    ];
+
+    let sheet = render_turnaround(&recipe).expect("clipped turnaround renders");
+    // 2 keyframes + 2 tween frames = 4 cols for bounce + 1 col for idle = 5 columns total
+    assert_eq!(sheet.meta.columns, 5);
+    assert_eq!(sheet.meta.clips.len(), 2);
+    assert_eq!(sheet.meta.clips[0].name, "bounce");
+    assert_eq!(sheet.meta.clips[0].start_col, 0);
+    assert_eq!(sheet.meta.clips[0].frame_count, 4);
+    assert!(sheet.meta.clips[0].looping);
+    assert_eq!(sheet.meta.clips[1].name, "idle");
+    assert_eq!(sheet.meta.clips[1].start_col, 4);
+    assert_eq!(sheet.meta.clips[1].frame_count, 1);
+
+    let palette = Palette::resolve(&recipe.palette).unwrap();
+    let allowed: HashSet<[u8; 3]> = (0..palette.len())
+        .map(|i| palette.get(i).unwrap())
+        .collect();
+    for px in sheet.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+}
+
+#[test]
+fn fx_sheets_enforce_palette_purity_alpha_and_distinct_frames() {
+    let styles = [
+        FxStyle::SlashArc,
+        FxStyle::SpinRing,
+        FxStyle::Shockwave,
+        FxStyle::HitSparks,
+        FxStyle::ProjectileBolt,
+        FxStyle::ExplosionBurst,
+        FxStyle::FlameJet,
+        FxStyle::PoisonCloud,
+        FxStyle::FrostShatter,
+        FxStyle::PortalPulse,
+    ];
+    let base = demo_fx_spec();
+    let palette = Palette::resolve(&base.palette).unwrap();
+    let allowed: HashSet<[u8; 3]> = (0..palette.len())
+        .map(|i| palette.get(i).unwrap())
+        .collect();
+
+    for style in styles {
+        let mut spec = base.clone();
+        spec.style = style;
+        let out = build_fx_sheet(&spec).expect("fx builds");
+        assert_eq!(out.canvas.width(), 32 * 5);
+        assert_eq!(out.canvas.height(), 32);
+        assert_eq!(out.meta.frames.len(), 5);
+        assert!(out.stats.opaque_pixels > 0);
+        for px in out.canvas.pixels() {
+            assert!(px[3] == 0 || px[3] == 255);
+            if px[3] == 255 {
+                assert!(allowed.contains(&[px[0], px[1], px[2]]));
+            }
+        }
+        // Frame 0 and Frame 2 must differ
+        let f0: Vec<_> = (0..32)
+            .flat_map(|y| (0..32).map(move |x| (x, y)))
+            .map(|(x, y)| out.canvas.get_pixel(x, y).unwrap())
+            .collect();
+        let f2: Vec<_> = (0..32)
+            .flat_map(|y| (64..96).map(move |x| (x, y)))
+            .map(|(x, y)| out.canvas.get_pixel(x, y).unwrap())
+            .collect();
+        assert_ne!(f0, f2, "fx frames should animate over time");
+    }
+
+    let mut bad = base;
+    bad.frame_count = 1;
+    assert!(matches!(build_fx_sheet(&bad), Err(PixError::InvalidRecipe(_))));
 }

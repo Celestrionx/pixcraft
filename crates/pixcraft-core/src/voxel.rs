@@ -31,13 +31,44 @@ pub struct VoxelBox {
     pub rot_deg: [f32; 3],
 }
 
-/// Per-part offset and Euler rotation applied during an animation keyframe.
+/// Easing curve applied when interpolating between keyframes in a `ClipSpec`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Easing {
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+}
+
+impl Easing {
+    fn apply(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => t,
+            Self::EaseIn => t * t,
+            Self::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Self::EaseInOut => {
+                if t < 0.5 {
+                    2.0 * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(2) * 0.5
+                }
+            }
+        }
+    }
+}
+
+/// Per-part offset, Euler rotation, and optional squash-and-stretch scale applied during an animation keyframe.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Default)]
 pub struct PartTransform {
     #[serde(default)]
     pub offset: [f32; 3],
     #[serde(default)]
     pub rot_deg: [f32; 3],
+    #[serde(default)]
+    pub scale: Option<[f32; 3]>,
 }
 
 /// Named animation pose mapping part names to local transforms.
@@ -46,6 +77,31 @@ pub struct AnimFrame {
     pub name: String,
     #[serde(default)]
     pub transforms: BTreeMap<String, PartTransform>,
+}
+
+/// Named multi-frame animation clip with keyframe interpolation and Godot playback metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct ClipSpec {
+    pub name: String,
+    #[serde(default = "default_clip_fps")]
+    pub fps: f32,
+    #[serde(default = "default_true")]
+    pub looping: bool,
+    pub keyframes: Vec<AnimFrame>,
+    #[serde(default)]
+    pub steps_between: u32,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+/// Playback metadata for a packed clip strip inside `SpriteSheetMeta`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct ClipMeta {
+    pub name: String,
+    pub fps: f32,
+    pub looping: bool,
+    pub start_col: u32,
+    pub frame_count: u32,
 }
 
 /// Declarative 3D box-rig turnaround & animation sheet recipe.
@@ -64,6 +120,8 @@ pub struct VoxelRecipe {
     pub parts: Vec<VoxelBox>,
     #[serde(default)]
     pub frames: Vec<AnimFrame>,
+    #[serde(default)]
+    pub clips: Vec<ClipSpec>,
     #[serde(default)]
     pub outline: Option<OutlineSpec>,
     #[serde(default)]
@@ -95,6 +153,8 @@ pub struct SpriteSheetMeta {
     pub columns: u32,
     pub rows: u32,
     pub frames: Vec<SheetFrameMeta>,
+    #[serde(default)]
+    pub clips: Vec<ClipMeta>,
 }
 
 /// Per-layer occluded sprite-sheet export for runtime paper-doll tinting.
@@ -161,15 +221,8 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
         });
     }
 
-    let default_frames = vec![AnimFrame {
-        name: "idle".to_string(),
-        transforms: BTreeMap::new(),
-    }];
-    let frames = if recipe.frames.is_empty() {
-        &default_frames
-    } else {
-        &recipe.frames
-    };
+    let (expanded_frames, clip_metas) = expand_clips_and_frames(recipe)?;
+    let frames = &expanded_frames;
 
     let dirs = direction_angles(recipe.directions);
     let cols = frames.len() as u32;
@@ -260,6 +313,7 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
             columns: cols,
             rows,
             frames: meta_frames,
+            clips: clip_metas,
         },
         layers: layers_out,
     })
@@ -268,84 +322,22 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
 /// Built-in 24x24 rigged RPG knight 4-direction walking turnaround demo.
 pub fn demo_voxel_recipe() -> VoxelRecipe {
     let walk_stride = |leg_angle: f32, arm_angle: f32, bob: f32, name: &str| {
+        let pt = |y_off: f32, rx: f32| PartTransform {
+            offset: [0.0, y_off, 0.0],
+            rot_deg: [rx, 0.0, 0.0],
+            scale: None,
+        };
         let mut transforms = BTreeMap::new();
-        transforms.insert(
-            "leg_l".into(),
-            PartTransform {
-                offset: [0.0, bob.max(0.0), 0.0],
-                rot_deg: [leg_angle, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "leg_r".into(),
-            PartTransform {
-                offset: [0.0, bob.max(0.0), 0.0],
-                rot_deg: [-leg_angle, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "arm_l".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [-arm_angle, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "shield".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [-arm_angle, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "arm_r".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [arm_angle, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "sword".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [arm_angle, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "torso".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [0.0, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "head".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [0.0, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "visor".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [0.0, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "plume".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [0.0, 0.0, 0.0],
-            },
-        );
-        transforms.insert(
-            "cape".into(),
-            PartTransform {
-                offset: [0.0, bob, 0.0],
-                rot_deg: [leg_angle.abs() * 0.25, 0.0, 0.0],
-            },
-        );
+        transforms.insert("leg_l".into(), pt(bob.max(0.0), leg_angle));
+        transforms.insert("leg_r".into(), pt(bob.max(0.0), -leg_angle));
+        transforms.insert("arm_l".into(), pt(bob, -arm_angle));
+        transforms.insert("shield".into(), pt(bob, -arm_angle));
+        transforms.insert("arm_r".into(), pt(bob, arm_angle));
+        transforms.insert("sword".into(), pt(bob, arm_angle));
+        for part in ["torso", "head", "visor", "plume"] {
+            transforms.insert(part.into(), pt(bob, 0.0));
+        }
+        transforms.insert("cape".into(), pt(bob, leg_angle.abs() * 0.25));
         AnimFrame {
             name: name.to_string(),
             transforms,
@@ -474,6 +466,7 @@ pub fn demo_voxel_recipe() -> VoxelRecipe {
             walk_stride(0.0, 0.0, 0.0, "walk_2"),
             walk_stride(-28.0, -22.0, 0.6, "walk_3"),
         ],
+        clips: Vec::new(),
         outline: Some(OutlineSpec {
             color: ColorRef::Index(0),
             eight_way: false,
@@ -532,14 +525,24 @@ fn render_single_frame(
         let anim_rot = Mat3::from_euler_deg(tr.rot_deg);
         let pivot = def.pivot.unwrap_or(def.center);
 
+        let s = tr.scale.unwrap_or([1.0, 1.0, 1.0]);
+        let sx = s[0].clamp(0.05, 4.0);
+        let sy = s[1].clamp(0.05, 4.0);
+        let sz = s[2].clamp(0.05, 4.0);
+
         let rel = sub3(def.center, pivot);
-        let model_center = add3(add3(pivot, anim_rot.mul_vec(rel)), tr.offset);
+        let scaled_rel = [rel[0] * sx, rel[1] * sy, rel[2] * sz];
+        let model_center = add3(add3(pivot, anim_rot.mul_vec(scaled_rel)), tr.offset);
         let model_rot = anim_rot.mul(&base_rot);
 
         view_boxes.push(ViewBox {
             part_index: idx,
             center: cam_rot.mul_vec(model_center),
-            half_extents: [def.size[0] * 0.5, def.size[1] * 0.5, def.size[2] * 0.5],
+            half_extents: [
+                def.size[0] * 0.5 * sx,
+                def.size[1] * 0.5 * sy,
+                def.size[2] * 0.5 * sz,
+            ],
             rot: cam_rot.mul(&model_rot),
             base_rgb: part.base_rgb,
         });
@@ -810,4 +813,127 @@ fn default_pitch_deg() -> f32 {
 
 fn default_turnaround_preview_scale() -> u32 {
     4
+}
+
+fn default_clip_fps() -> f32 {
+    10.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn lerp_transform(a: &PartTransform, b: &PartTransform, t: f32) -> PartTransform {
+    let sa = a.scale.unwrap_or([1.0, 1.0, 1.0]);
+    let sb = b.scale.unwrap_or([1.0, 1.0, 1.0]);
+    let scale = if a.scale.is_some() || b.scale.is_some() {
+        Some(lerp3(sa, sb, t))
+    } else {
+        None
+    };
+    PartTransform {
+        offset: lerp3(a.offset, b.offset, t),
+        rot_deg: lerp3(a.rot_deg, b.rot_deg, t),
+        scale,
+    }
+}
+
+fn interpolate_frame(a: &AnimFrame, b: &AnimFrame, t: f32, name: String) -> AnimFrame {
+    let mut transforms = BTreeMap::new();
+    let default = PartTransform::default();
+    for key in a.transforms.keys().chain(b.transforms.keys()) {
+        if transforms.contains_key(key) {
+            continue;
+        }
+        let ta = a.transforms.get(key).unwrap_or(&default);
+        let tb = b.transforms.get(key).unwrap_or(&default);
+        transforms.insert(key.clone(), lerp_transform(ta, tb, t));
+    }
+    AnimFrame { name, transforms }
+}
+
+fn expand_clips_and_frames(recipe: &VoxelRecipe) -> Result<(Vec<AnimFrame>, Vec<ClipMeta>), PixError> {
+    if recipe.clips.is_empty() {
+        let frames = if recipe.frames.is_empty() {
+            vec![AnimFrame {
+                name: "idle".to_string(),
+                transforms: BTreeMap::new(),
+            }]
+        } else {
+            recipe.frames.clone()
+        };
+        return Ok((frames, Vec::new()));
+    }
+
+    let mut out_frames = Vec::new();
+    let mut out_clips = Vec::with_capacity(recipe.clips.len());
+
+    for clip in &recipe.clips {
+        if clip.name.trim().is_empty() {
+            return Err(PixError::InvalidRecipe("clip name cannot be empty".into()));
+        }
+        if clip.keyframes.is_empty() {
+            return Err(PixError::InvalidRecipe(format!(
+                "clip '{}' must have at least 1 keyframe",
+                clip.name
+            )));
+        }
+        if !(clip.fps.is_finite() && clip.fps > 0.0 && clip.fps <= 60.0) {
+            return Err(PixError::InvalidRecipe(format!(
+                "clip '{}' fps must be in (0, 60]",
+                clip.name
+            )));
+        }
+        if clip.steps_between > 16 {
+            return Err(PixError::InvalidRecipe(format!(
+                "clip '{}' steps_between {} exceeds max 16",
+                clip.name, clip.steps_between
+            )));
+        }
+
+        let start_col = out_frames.len() as u32;
+        let mut local_idx = 0usize;
+
+        for (i, kf) in clip.keyframes.iter().enumerate() {
+            out_frames.push(AnimFrame {
+                name: format!("{}_{}", clip.name, local_idx),
+                transforms: kf.transforms.clone(),
+            });
+            local_idx += 1;
+
+            if i + 1 < clip.keyframes.len() && clip.steps_between > 0 {
+                let next_kf = &clip.keyframes[i + 1];
+                let denom = (clip.steps_between + 1) as f32;
+                for s in 1..=clip.steps_between {
+                    let raw_t = s as f32 / denom;
+                    let eased_t = clip.easing.apply(raw_t);
+                    out_frames.push(interpolate_frame(
+                        kf,
+                        next_kf,
+                        eased_t,
+                        format!("{}_{}", clip.name, local_idx),
+                    ));
+                    local_idx += 1;
+                }
+            }
+        }
+
+        out_clips.push(ClipMeta {
+            name: clip.name.clone(),
+            fps: clip.fps,
+            looping: clip.looping,
+            start_col,
+            frame_count: out_frames.len() as u32 - start_col,
+        });
+    }
+
+    Ok((out_frames, out_clips))
 }

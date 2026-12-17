@@ -120,7 +120,7 @@ impl Palette {
             } else {
                 cand_luma + 10_000 < base_luma
             };
-            if !valid_dir {
+            if !valid_dir || !hue_compatible(base, candidate) {
                 continue;
             }
 
@@ -137,6 +137,65 @@ impl Palette {
             _ => base,
         }
     }
+}
+
+fn chroma(rgb: [u8; 3]) -> u8 {
+    let max = rgb[0].max(rgb[1]).max(rgb[2]);
+    let min = rgb[0].min(rgb[1]).min(rgb[2]);
+    max - min
+}
+
+fn hue_deg(rgb: [u8; 3]) -> f32 {
+    let r = f32::from(rgb[0]);
+    let g = f32::from(rgb[1]);
+    let b = f32::from(rgb[2]);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return 0.0;
+    }
+    let mut h = if (max - r).abs() <= f32::EPSILON {
+        ((g - b) / delta).rem_euclid(6.0)
+    } else if (max - g).abs() <= f32::EPSILON {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    h *= 60.0;
+    if h < 0.0 {
+        h += 360.0;
+    }
+    h
+}
+
+fn hue_diff_deg(a: [u8; 3], b: [u8; 3]) -> f32 {
+    let diff = (hue_deg(a) - hue_deg(b)).abs();
+    diff.min(360.0 - diff)
+}
+
+/// Prevents nearest-color shading from jumping across hues or tinting neutral greys.
+fn hue_compatible(base: [u8; 3], candidate: [u8; 3]) -> bool {
+    const CHROMA_THRESHOLD: u8 = 32;
+    const NEUTRAL_MAX_CAND_CHROMA: u8 = 48;
+    const MAX_HUE_DRIFT_DEG: f32 = 40.0;
+
+    let base_chroma = chroma(base);
+    let cand_chroma = chroma(candidate);
+
+    if base_chroma >= CHROMA_THRESHOLD {
+        if cand_chroma < CHROMA_THRESHOLD {
+            return true;
+        }
+        return hue_diff_deg(base, candidate) <= MAX_HUE_DRIFT_DEG;
+    }
+
+    if cand_chroma < CHROMA_THRESHOLD {
+        return true;
+    }
+
+    cand_chroma <= NEUTRAL_MAX_CAND_CHROMA
+        && (base_chroma < 12 || hue_diff_deg(base, candidate) <= MAX_HUE_DRIFT_DEG)
 }
 
 fn weighted_rgb_dist(a: [u8; 3], b: [u8; 3]) -> u64 {

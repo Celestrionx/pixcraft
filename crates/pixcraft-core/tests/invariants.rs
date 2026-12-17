@@ -278,3 +278,54 @@ fn voxel_turnaround_renders_four_and_eight_dirs_with_palette_and_alpha_invariant
     assert_eq!(eight.canvas.width(), 96);
     assert_eq!(eight.canvas.height(), 192);
 }
+
+#[test]
+fn custom_palette_shading_blocks_cross_hue_bleed() {
+    let shared_abyss = Palette::resolve(&PaletteSpec::Custom(vec![
+        "#0a0812".into(),
+        "#221a33".into(),
+        "#2e2447".into(),
+        "#6d28d9".into(),
+        "#a78bfa".into(),
+        "#1e3a5f".into(),
+        "#60a5fa".into(),
+        "#cbd5e1".into(),
+        "#e5e7eb".into(),
+        "#92400e".into(),
+        "#d97706".into(),
+        "#f5c542".into(),
+        "#14532d".into(),
+        "#4ade80".into(),
+        "#ef4444".into(),
+        "#ffe0bd".into(),
+    ]))
+    .unwrap();
+
+    // Slime green (#4ade80) must shadow to dark green (#14532d), never blue/purple/brown
+    assert_eq!(
+        shared_abyss.shade_rgb([0x4a, 0xde, 0x80], -1),
+        [0x14, 0x53, 0x2d]
+    );
+    // Steel (#cbd5e1) must not tint into vivid lavender (#a78bfa) when mid-slate is absent
+    assert_ne!(
+        shared_abyss.shade_rgb([0xcb, 0xd5, 0xe1], -1),
+        [0xa7, 0x8b, 0xfa]
+    );
+    // Violet (#a78bfa) must not highlight into warm peach (#ffe0bd)
+    assert_ne!(
+        shared_abyss.shade_rgb([0xa7, 0x8b, 0xfa], 1),
+        [0xff, 0xe0, 0xbd]
+    );
+
+    // When a matching slate step (#94a3b8) is present, cool steel shadows smoothly to slate
+    let with_slate = Palette::resolve(&PaletteSpec::Custom(vec![
+        "#cbd5e1".into(),
+        "#94a3b8".into(),
+        "#a78bfa".into(),
+    ]))
+    .unwrap();
+    assert_eq!(
+        with_slate.shade_rgb([0xcb, 0xd5, 0xe1], -1),
+        [0x94, 0xa3, 0xb8]
+    );
+}

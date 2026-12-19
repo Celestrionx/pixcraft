@@ -3,14 +3,15 @@ use std::collections::{BTreeMap, HashSet};
 use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
     Easing, FxStyle, GradientDirection, MaterialPattern, MaterialRamp, OutlineSpec, Palette,
-    PaletteSpec, PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas,
-    PixelFont, ShadeSpec, SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout,
-    anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet, build_ui_panel,
-    build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec, demo_fx_spec,
-    demo_sprite_anim_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
-    demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text, pack_sprite_sheet,
-    recolor_png_bytes, render_turnaround, resolve_res_path, sample_material_pixel,
-    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
+    PaletteFormat, PaletteSpec, PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError,
+    PixelCanvas, PixelFont, ShadeSpec, SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
+    WangLayout, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet,
+    build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec,
+    demo_fx_spec, demo_sprite_anim_spec, demo_sprite_recipe, demo_ui_panel_spec,
+    demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text,
+    pack_sprite_sheet, parse_palette_text, recolor_png_bytes, render_turnaround, resolve_res_path,
+    sample_material_pixel, turnaround_to_godot_tres, ui_panel_to_godot_tres,
+    wang_tileset_to_godot_tres,
 };
 
 #[test]
@@ -129,7 +130,7 @@ fn rejects_invalid_inputs() {
         compose_sprite(&bad),
         Err(PixError::InvalidRecipe(_))
     ));
-    assert_eq!(list_presets().len(), 4);
+    assert_eq!(list_presets().len(), 8);
 }
 
 #[test]
@@ -1092,4 +1093,55 @@ fn sprite_animator_enforces_purity_distinct_frames_and_godot_tres() {
     let mut bad_fps = base;
     bad_fps.fps = 0.0;
     assert!(matches!(animate_sprite(&bad_fps), Err(PixError::InvalidRecipe(_))));
+}
+
+#[test]
+fn curated_presets_and_palette_parsers_import_gpl_hex_and_pal() {
+    let presets = list_presets();
+    assert_eq!(presets.len(), 8);
+    let expected = [
+        ("db16", 16usize),
+        ("db32", 32),
+        ("pico8", 16),
+        ("gb", 4),
+        ("sweetie16", 16),
+        ("endesga32", 32),
+        ("apollo", 46),
+        ("endesga64", 64),
+    ];
+    for (name, count) in expected {
+        let p = Palette::resolve(&PaletteSpec::Preset(name.into())).expect("preset resolves");
+        assert_eq!(p.len(), count, "preset {name} count mismatch");
+    }
+
+    let gpl = "\
+GIMP Palette
+Name: Dungeon Forge
+Columns: 4
+# comment
+ 26  28  44 Void
+244 244 244 Chalk
+";
+    let parsed_gpl = parse_palette_text(gpl).expect("GPL parses");
+    assert_eq!(parsed_gpl.format, PaletteFormat::Gpl);
+    assert_eq!(parsed_gpl.name.as_deref(), Some("Dungeon Forge"));
+    assert_eq!(parsed_gpl.colors, vec!["#1a1c2c", "#f4f4f4"]);
+
+    let hex = "# Lospec sample\n1a1c2c\n#ef7d57\n";
+    let parsed_hex = parse_palette_text(hex).expect("HEX parses");
+    assert_eq!(parsed_hex.format, PaletteFormat::Hex);
+    assert_eq!(parsed_hex.colors, vec!["#1a1c2c", "#ef7d57"]);
+    let custom = Palette::resolve(&PaletteSpec::Custom(parsed_hex.colors)).expect("custom resolves");
+    assert_eq!(custom.len(), 2);
+
+    let pal = "JASC-PAL\n0100\n2\n15 56 15\n155 188 15\n";
+    let parsed_pal = parse_palette_text(pal).expect("JASC-PAL parses");
+    assert_eq!(parsed_pal.format, PaletteFormat::Pal);
+    assert_eq!(parsed_pal.colors, vec!["#0f380f", "#9bbc0f"]);
+
+    assert!(matches!(parse_palette_text("   "), Err(PixError::InvalidPalette(_))));
+    assert!(matches!(
+        parse_palette_text("not-a-hex"),
+        Err(PixError::InvalidHexColor(_))
+    ));
 }

@@ -6,8 +6,9 @@ use pixcraft_core::{
     SpriteAnimMeta, SpriteAnimSpec, SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe,
     WangAtlasMeta, WangSpec, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres,
     build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, fx_sheet_to_godot_tres,
-    list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround, resolve_res_path,
-    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
+    list_presets, pack_sprite_sheet, parse_palette_text, recolor_png_bytes, render_turnaround,
+    resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
+    wang_tileset_to_godot_tres,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -131,6 +132,14 @@ struct PackSpriteSheetParams {
     tres_path: Option<String>,
     #[schemars(description = "Optional res:// texture path embedded in .tres")]
     texture_res_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ImportPaletteParams {
+    #[schemars(description = "Optional path to a GIMP .gpl, Lospec .hex, or JASC .pal file")]
+    path: Option<String>,
+    #[schemars(description = "Optional inline .gpl, .hex, or .pal palette text (ignored if path is set)")]
+    content: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -768,6 +777,43 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&anim.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Parses a GIMP `.gpl`, Lospec `.hex`, or JASC `.pal` palette into normalized hex colors.
+    #[tool(
+        name = "import_palette",
+        description = "Import and normalize a GIMP .gpl, Lospec .hex, or JASC .pal palette from file path or inline text into PaletteSpec::Custom-compatible hex colors"
+    )]
+    async fn import_palette_tool(
+        &self,
+        Parameters(params): Parameters<ImportPaletteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let raw = match (&params.path, &params.content) {
+            (Some(path), _) => match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(err) => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                        "failed to read {path}: {err}"
+                    ))]));
+                }
+            },
+            (None, Some(text)) => text.clone(),
+            (None, None) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    "import_palette requires either path or content",
+                )]));
+            }
+        };
+
+        let parsed = match parse_palette_text(&raw) {
+            Ok(p) => p,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+        let json = serde_json::to_string_pretty(&parsed)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -776,7 +822,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, animate_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, import_palette, compose_sprite, animate_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
             )
     }
 }
@@ -834,6 +880,7 @@ mod tests {
             .map(|t| t.name.to_string())
             .collect();
         assert!(tool_names.contains(&"list_palettes".to_string()));
+        assert!(tool_names.contains(&"import_palette".to_string()));
         assert!(tool_names.contains(&"compose_sprite".to_string()));
         assert!(tool_names.contains(&"build_wang_tileset".to_string()));
         assert!(tool_names.contains(&"render_turnaround".to_string()));

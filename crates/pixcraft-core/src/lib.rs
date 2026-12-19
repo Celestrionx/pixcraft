@@ -32,7 +32,10 @@ pub use godot::{
     turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 pub use materials::{MaterialPattern, MaterialRamp, sample_material_pixel};
-pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};
+pub use palette::{
+    Palette, PaletteFormat, PaletteInfo, PaletteSpec, ParsedPalette, list_presets,
+    parse_palette_text,
+};
 pub use recipe::{
     ColorRef, ComposedSprite, DrawOp, OutlineSpec, ShadeSpec, SpriteRecipe, compose_sprite,
     demo_sprite_recipe,

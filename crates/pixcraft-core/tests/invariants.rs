@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, HashSet};
 
 use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
-    Easing, FxStyle, OutlineSpec, Palette, PaletteSpec, PartTransform, PixError, PixelCanvas,
-    ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet,
-    build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_fx_spec,
-    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
-    render_turnaround,
+    Easing, FxStyle, OutlineSpec, Palette, PaletteSpec, PaletteSwapEntry, PaletteSwapSpec,
+    PartTransform, PixError, PixelCanvas, ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
+    WangLayout, build_fx_sheet, build_ui_panel, build_wang_tileset, canonical_masks,
+    compose_sprite, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
+    demo_wang_spec, list_presets, recolor_png_bytes, render_turnaround,
 };
 
 #[test]
@@ -68,6 +68,7 @@ fn outline_wraps_single_pixel_strictly() {
             color: ColorRef::Index(0),
             eight_way: false,
         }),
+        palette_swap: None,
         preview_scale: 4,
     };
 
@@ -99,6 +100,7 @@ fn shading_and_dithering_preserve_palette_purity() {
             contact_shadows: false,
         }),
         outline: None,
+        palette_swap: None,
         preview_scale: 8,
     };
 
@@ -175,6 +177,7 @@ fn contact_shadows_darken_underlying_layer_junction() {
             contact_shadows: true,
         }),
         outline: None,
+        palette_swap: None,
         preview_scale: 4,
     };
 
@@ -579,4 +582,89 @@ fn fx_sheets_enforce_palette_purity_alpha_and_distinct_frames() {
     let mut bad = base;
     bad.frame_count = 1;
     assert!(matches!(build_fx_sheet(&bad), Err(PixError::InvalidRecipe(_))));
+}
+
+#[test]
+fn palette_swap_enforces_purity_hard_alpha_and_cross_palette_remap() {
+    let base_recipe = demo_sprite_recipe();
+    let base = compose_sprite(&base_recipe).expect("base sprite composes");
+
+    // 1. Explicit inline swap keeps outline (#140c1c) and transparent pixels untouched
+    let mut swapped_recipe = base_recipe.clone();
+    swapped_recipe.palette_swap = Some(PaletteSwapSpec {
+        source_palette: Some(PaletteSpec::Preset("db16".into())),
+        target_palette: Some(PaletteSpec::Preset("db16".into())),
+        swaps: vec![PaletteSwapEntry {
+            from: ColorRef::Index(6), // #d04648 crimson plume
+            to: ColorRef::Index(8),   // #597dce cobalt plume
+        }],
+        remap_indices: false,
+        alpha_threshold: 128,
+    });
+    let variant = compose_sprite(&swapped_recipe).expect("variant composes");
+    assert_eq!(variant.stats.opaque_pixels, base.stats.opaque_pixels);
+    assert!(
+        !variant
+            .stats
+            .palette_colors_used
+            .contains(&"#d04648".to_string())
+    );
+    assert!(
+        variant
+            .stats
+            .palette_colors_used
+            .contains(&"#597dce".to_string())
+    );
+    assert_ne!(variant.canvas, base.canvas);
+
+    // 2. recolor_png_bytes strips <threshold alpha, binarizes >=threshold, remaps indices + explicit override
+    let mut noisy = PixelCanvas::new(4, 2).unwrap();
+    noisy.set_pixel(0, 0, [0x14, 0x0c, 0x1c, 255], false); // db16[0] -> gb[0] = #0f380f
+    noisy.set_pixel(1, 0, [0xd0, 0x46, 0x48, 200], false); // db16[6] semi-opaque -> explicit override gb[3] = #9bbc0f
+    noisy.set_pixel(2, 0, [0xd0, 0x46, 0x48, 64], false);  // below threshold -> transparent
+    let noisy_png = noisy.encode_png().unwrap();
+
+    let gb_remap = PaletteSwapSpec {
+        source_palette: Some(PaletteSpec::Preset("db16".into())),
+        target_palette: Some(PaletteSpec::Preset("gb".into())),
+        swaps: vec![PaletteSwapEntry {
+            from: ColorRef::Index(6),
+            to: ColorRef::Index(3),
+        }],
+        remap_indices: true,
+        alpha_threshold: 128,
+    };
+    let recolored = recolor_png_bytes(&noisy_png, &gb_remap, Some(4)).expect("gb remap succeeds");
+    assert_eq!(recolored.canvas.get_pixel(0, 0), Some([0x0f, 0x38, 0x0f, 255]));
+    assert_eq!(recolored.canvas.get_pixel(1, 0), Some([0x9b, 0xbc, 0x0f, 255]));
+    assert_eq!(recolored.canvas.get_pixel(2, 0), Some([0, 0, 0, 0]));
+
+    let gb_palette = Palette::resolve(&PaletteSpec::Preset("gb".into())).unwrap();
+    let gb_allowed: HashSet<[u8; 3]> = gb_palette.colors().iter().copied().collect();
+    for px in recolored.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(gb_allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    // 3. Packed sprite sheet (>256px wide, <=1024px) roundtrips cleanly through recolor_png_bytes
+    let mut sheet = PixelCanvas::new_sheet(320, 64).unwrap();
+    sheet.set_pixel(300, 32, [0xd0, 0x46, 0x48, 255], false);
+    let sheet_png = sheet.encode_png().unwrap();
+    let sheet_recolored = recolor_png_bytes(&sheet_png, &gb_remap, None).expect("sheet recolor succeeds");
+    assert_eq!(sheet_recolored.canvas.get_pixel(300, 32), Some([0x9b, 0xbc, 0x0f, 255]));
+
+    // 4. Rejects invalid specs
+    let empty_spec = PaletteSwapSpec {
+        source_palette: None,
+        target_palette: None,
+        swaps: vec![],
+        remap_indices: false,
+        alpha_threshold: 128,
+    };
+    assert!(matches!(
+        recolor_png_bytes(&noisy_png, &empty_spec, None),
+        Err(PixError::InvalidRecipe(_))
+    ));
 }

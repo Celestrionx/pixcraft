@@ -66,6 +66,11 @@ impl Palette {
         self.colors.is_empty()
     }
 
+    /// Returns all resolved RGB entries in palette index order.
+    pub fn colors(&self) -> &[[u8; 3]] {
+        &self.colors
+    }
+
     /// Returns RGB by palette index.
     pub fn get(&self, index: usize) -> Result<[u8; 3], PixError> {
         self.colors

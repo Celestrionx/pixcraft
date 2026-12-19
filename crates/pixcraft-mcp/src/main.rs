@@ -1,10 +1,11 @@
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
-    FxSheetMeta, FxSpec, NineSliceMeta, PixelCanvas, SpriteRecipe, SpriteSheetMeta, UiPanelSpec,
-    VoxelRecipe, WangAtlasMeta, WangSpec, build_fx_sheet, build_ui_panel, build_wang_tileset,
-    compose_sprite, list_presets, render_turnaround,
+    FxSheetMeta, FxSpec, NineSliceMeta, PaletteSwapSpec, PixelCanvas, SpriteRecipe,
+    SpriteSheetMeta, UiPanelSpec, VoxelRecipe, WangAtlasMeta, WangSpec, build_fx_sheet,
+    build_ui_panel, build_wang_tileset, compose_sprite, list_presets, recolor_png_bytes,
+    render_turnaround,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -82,6 +83,20 @@ struct BuildFxSheetParams {
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot SpriteFrames/FPS metadata JSON")]
     meta_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct RecolorSpriteParams {
+    #[schemars(description = "Path to an existing PNG sprite or packed sheet (<= 1024x1024)")]
+    input_path: String,
+    #[schemars(description = "Deterministic palette-swap or target-palette quantization specification")]
+    spec: PaletteSwapSpec,
+    #[schemars(description = "Optional path to write the 1x recolored PNG output")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Nearest-neighbor zoom factor (1..=16; defaults to 8 for <=128px, 4 otherwise)")]
+    preview_scale: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -448,6 +463,64 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&fx_out.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Deterministically recolors a sprite or packed sheet using a palette-swap spec.
+    #[tool(
+        name = "recolor_sprite",
+        description = "Apply a deterministic palette-swap or target-palette quantization to an existing PNG sprite or packed sheet (<= 1024x1024) and return a grid preview"
+    )]
+    async fn recolor_sprite_tool(
+        &self,
+        Parameters(params): Parameters<RecolorSpriteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let input_bytes = match fs::read(&params.input_path) {
+            Ok(b) => b,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "failed to read {}: {err}",
+                    params.input_path
+                ))]));
+            }
+        };
+
+        let recolored = match recolor_png_bytes(&input_bytes, &params.spec, params.preview_scale) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &recolored.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &recolored.preview_png_bytes)?;
+        }
+
+        #[derive(Serialize)]
+        struct RecolorSummary {
+            stats: pixcraft_core::CanvasStats,
+            replaced_pixels: usize,
+            swapped_colors: BTreeMap<String, String>,
+            output_path: Option<String>,
+            preview_path: Option<String>,
+        }
+
+        let summary = RecolorSummary {
+            stats: recolored.stats,
+            replaced_pixels: recolored.replaced_pixels,
+            swapped_colors: recolored.swapped_colors,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&recolored.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -456,7 +529,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, and preview_png.",
             )
     }
 }
@@ -519,6 +592,7 @@ mod tests {
         assert!(tool_names.contains(&"render_turnaround".to_string()));
         assert!(tool_names.contains(&"build_ui_panel".to_string()));
         assert!(tool_names.contains(&"build_fx_sheet".to_string()));
+        assert!(tool_names.contains(&"recolor_sprite".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

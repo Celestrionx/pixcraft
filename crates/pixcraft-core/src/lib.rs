@@ -5,6 +5,7 @@ pub mod error;
 pub mod fx;
 pub mod palette;
 pub mod recipe;
+pub mod recolor;
 pub mod ui;
 pub mod voxel;
 pub mod wang;
@@ -16,6 +17,10 @@ pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};
 pub use recipe::{
     ColorRef, ComposedSprite, DrawOp, OutlineSpec, ShadeSpec, SpriteRecipe, compose_sprite,
     demo_sprite_recipe,
+};
+pub use recolor::{
+    PaletteSwapEntry, PaletteSwapSpec, RecoloredSprite, apply_palette_swap, recolor_canvas,
+    recolor_png_bytes,
 };
 pub use ui::{
     CornerMotif, NineSliceMeta, UiPanelOutput, UiPanelSpec, UiState, UiStyle, build_ui_panel,

@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, HashSet};
 
 use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
-    Easing, FxStyle, OutlineSpec, Palette, PaletteSpec, PaletteSwapEntry, PaletteSwapSpec,
-    PartTransform, PixError, PixelCanvas, ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
-    WangLayout, build_fx_sheet, build_ui_panel, build_wang_tileset, canonical_masks,
-    compose_sprite, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
-    demo_wang_spec, list_presets, recolor_png_bytes, render_turnaround,
+    Easing, FxStyle, MaterialPattern, MaterialRamp, OutlineSpec, Palette, PaletteSpec,
+    PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas, ShadeSpec,
+    SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet, build_ui_panel,
+    build_wang_tileset, canonical_masks, compose_sprite, demo_fx_spec, demo_sprite_recipe,
+    demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets, recolor_png_bytes,
+    render_turnaround, sample_material_pixel,
 };
 
 #[test]
@@ -667,4 +668,78 @@ fn palette_swap_enforces_purity_hard_alpha_and_cross_palette_remap() {
         recolor_png_bytes(&noisy_png, &empty_spec, None),
         Err(PixError::InvalidRecipe(_))
     ));
+}
+
+#[test]
+fn procedural_materials_are_periodic_palette_pure_and_render_in_wang_and_recipes() {
+    let patterns = [
+        MaterialPattern::Speckle,
+        MaterialPattern::Brick,
+        MaterialPattern::Cobble,
+        MaterialPattern::Wood,
+        MaterialPattern::Moss,
+        MaterialPattern::Water,
+        MaterialPattern::Stone,
+    ];
+    let palette = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
+    let allowed: HashSet<[u8; 3]> = palette.colors().iter().copied().collect();
+    let ramp = MaterialRamp::from_palette(&palette, [0x85, 0x95, 0xa1], None);
+
+    // 1. Every pattern is strictly periodic over tile_size=16 and stays in palette
+    for pattern in patterns {
+        let mut distinct = HashSet::new();
+        for y in 0..16i32 {
+            for x in 0..16i32 {
+                let c0 = sample_material_pixel(pattern, x, y, 16, 42, &ramp);
+                let c1 = sample_material_pixel(pattern, x + 16, y + 32, 16, 42, &ramp);
+                assert_eq!(c0, c1, "pattern {pattern:?} must wrap periodically");
+                assert!(allowed.contains(&c0));
+                distinct.insert(c0);
+            }
+        }
+        assert!(distinct.len() >= 2, "pattern {pattern:?} should have surface contrast");
+    }
+
+    // 2. Wang tileset with Brick material builds cleanly with flush connected tiles & multi-tone surfaces
+    let mut wang_spec = demo_wang_spec();
+    wang_spec.layout = WangLayout::Cardinal16;
+    wang_spec.material = MaterialPattern::Brick;
+    let brick_atlas = build_wang_tileset(&wang_spec).expect("brick cardinal16 builds");
+    assert_eq!(brick_atlas.meta.tile_count, 16);
+    for px in brick_atlas.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    // 3. DrawOp::MaterialRect renders inside SpriteRecipe with hard alpha & outline
+    let door_recipe = SpriteRecipe {
+        width: 16,
+        height: 16,
+        palette: PaletteSpec::Preset("db16".into()),
+        mirror_x: false,
+        layers: vec![DrawOp::MaterialRect {
+            x: 2,
+            y: 2,
+            w: 12,
+            h: 12,
+            color: ColorRef::Index(4),
+            accent: Some(ColorRef::Index(1)),
+            pattern: MaterialPattern::Wood,
+            seed: 9,
+            tile_size: Some(12),
+            mirror_x: None,
+        }],
+        shade: None,
+        outline: Some(OutlineSpec {
+            color: ColorRef::Index(0),
+            eight_way: false,
+        }),
+        palette_swap: None,
+        preview_scale: 8,
+    };
+    let door = compose_sprite(&door_recipe).expect("material rect sprite composes");
+    assert!(door.stats.palette_colors_used.len() >= 3);
+    assert_eq!(door.canvas.get_pixel(2, 1), Some([0x14, 0x0c, 0x1c, 0xff]));
 }

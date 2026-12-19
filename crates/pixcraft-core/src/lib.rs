@@ -3,6 +3,7 @@
 pub mod canvas;
 pub mod error;
 pub mod fx;
+pub mod materials;
 pub mod palette;
 pub mod recipe;
 pub mod recolor;
@@ -13,6 +14,7 @@ pub mod wang;
 pub use canvas::{CanvasStats, PixelCanvas};
 pub use error::PixError;
 pub use fx::{FxFrameMeta, FxOutput, FxSheetMeta, FxSpec, FxStyle, build_fx_sheet, demo_fx_spec};
+pub use materials::{MaterialPattern, MaterialRamp, sample_material_pixel};
 pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};
 pub use recipe::{
     ColorRef, ComposedSprite, DrawOp, OutlineSpec, ShadeSpec, SpriteRecipe, compose_sprite,

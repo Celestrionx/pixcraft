@@ -2,8 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CanvasStats, Palette, PaletteSpec, PaletteSwapSpec, PixError, PixelCanvas,
-    apply_palette_swap, palette::parse_hex_rgba,
+    CanvasStats, MaterialPattern, MaterialRamp, Palette, PaletteSpec, PaletteSwapSpec, PixError,
+    PixelCanvas, apply_palette_swap, palette::parse_hex_rgba, sample_material_pixel,
 };
 
 /// Color reference either by palette index or explicit hex string.
@@ -77,6 +77,23 @@ pub enum DrawOp {
         x: i32,
         y: i32,
         color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    MaterialRect {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: ColorRef,
+        #[serde(default)]
+        accent: Option<ColorRef>,
+        #[serde(default)]
+        pattern: MaterialPattern,
+        #[serde(default)]
+        seed: u32,
+        #[serde(default)]
+        tile_size: Option<u32>,
         #[serde(default)]
         mirror_x: Option<bool>,
     },
@@ -281,6 +298,43 @@ fn apply_op(
         DrawOp::FloodFill { x, y, color, mirror_x } => {
             let rgba = color.resolve(palette)?;
             canvas.flood_fill(*x, *y, rgba, mirror_x.unwrap_or(default_mirror));
+        }
+        DrawOp::MaterialRect {
+            x,
+            y,
+            w,
+            h,
+            color,
+            accent,
+            pattern,
+            seed,
+            tile_size,
+            mirror_x,
+        } => {
+            if *w <= 0 || *h <= 0 {
+                return Ok(());
+            }
+            let base_rgba = color.resolve(palette)?;
+            let accent_rgb = match accent {
+                Some(a) => {
+                    let c = a.resolve(palette)?;
+                    Some([c[0], c[1], c[2]])
+                }
+                None => None,
+            };
+            let ramp = MaterialRamp::from_palette(
+                palette,
+                [base_rgba[0], base_rgba[1], base_rgba[2]],
+                accent_rgb,
+            );
+            let period = tile_size.unwrap_or(16);
+            let mirror = mirror_x.unwrap_or(default_mirror);
+            for ry in *y..(*y + *h) {
+                for rx in *x..(*x + *w) {
+                    let rgb = sample_material_pixel(*pattern, rx, ry, period, *seed, &ramp);
+                    canvas.set_pixel(rx, ry, [rgb[0], rgb[1], rgb[2], 255], mirror);
+                }
+            }
         }
     }
     Ok(())

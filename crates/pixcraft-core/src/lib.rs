@@ -1,5 +1,6 @@
 //! `pixcraft-core`: Pure CPU deterministic pixel-art synthesis engine.
 
+pub mod atlas;
 pub mod canvas;
 pub mod error;
 pub mod fx;
@@ -11,6 +12,10 @@ pub mod ui;
 pub mod voxel;
 pub mod wang;
 
+pub use atlas::{
+    AtlasEntry, AtlasFrameMeta, AtlasMeta, AtlasSpec, PackedAtlas, demo_atlas_spec,
+    pack_sprite_sheet,
+};
 pub use canvas::{CanvasStats, PixelCanvas};
 pub use error::PixError;
 pub use fx::{FxFrameMeta, FxOutput, FxSheetMeta, FxSpec, FxStyle, build_fx_sheet, demo_fx_spec};

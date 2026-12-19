@@ -3,10 +3,11 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteRecipe, UiPanelSpec,
-    UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec, build_fx_sheet, build_ui_panel,
-    build_wang_tileset, compose_sprite, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec,
-    demo_voxel_recipe, demo_wang_spec, list_presets, recolor_png_bytes, render_turnaround,
+    AtlasSpec, DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteRecipe,
+    UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec, build_fx_sheet,
+    build_ui_panel, build_wang_tileset, compose_sprite, demo_atlas_spec, demo_fx_spec,
+    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
+    pack_sprite_sheet, recolor_png_bytes, render_turnaround,
 };
 
 #[derive(Parser)]
@@ -162,6 +163,23 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         scale: Option<u32>,
+    },
+    /// Pack multiple SpriteRecipe entries into one sprite atlas PNG + Godot frame metadata.
+    Atlas {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long)]
+        columns: Option<u32>,
+        #[arg(long)]
+        padding: Option<u32>,
+        #[arg(long)]
+        trim: bool,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
     },
     /// Print built-in palette presets as JSON.
     Palettes,
@@ -416,6 +434,49 @@ fn main() -> anyhow::Result<()> {
                     "stats": recolored.stats,
                     "replaced_pixels": recolored.replaced_pixels,
                     "swapped_colors": recolored.swapped_colors,
+                }))?
+            );
+        }
+        Command::Atlas {
+            spec,
+            columns,
+            padding,
+            trim,
+            out,
+            preview,
+            meta,
+        } => {
+            let mut atlas_spec: AtlasSpec = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path)
+                        .with_context(|| format!("failed reading atlas spec {}", path.display()))?;
+                    serde_json::from_str(&raw).context("failed parsing AtlasSpec JSON")?
+                }
+                None => demo_atlas_spec(),
+            };
+            if let Some(cols) = columns {
+                atlas_spec.columns = Some(cols);
+            }
+            if let Some(pad) = padding {
+                atlas_spec.padding = pad;
+            }
+            if trim {
+                atlas_spec.trim_to_content = true;
+            }
+            let packed = pack_sprite_sheet(&atlas_spec)?;
+            write_bytes(&out, &packed.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &packed.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&packed.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": packed.stats,
+                    "meta": packed.meta,
                 }))?
             );
         }

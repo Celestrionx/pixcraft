@@ -2,10 +2,10 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
-    FxSheetMeta, FxSpec, NineSliceMeta, PaletteSwapSpec, PixelCanvas, SpriteRecipe,
-    SpriteSheetMeta, UiPanelSpec, VoxelRecipe, WangAtlasMeta, WangSpec, build_fx_sheet,
-    build_ui_panel, build_wang_tileset, compose_sprite, list_presets, recolor_png_bytes,
-    render_turnaround,
+    AtlasMeta, AtlasSpec, FxSheetMeta, FxSpec, NineSliceMeta, PaletteSwapSpec, PixelCanvas,
+    SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe, WangAtlasMeta, WangSpec,
+    build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, list_presets,
+    pack_sprite_sheet, recolor_png_bytes, render_turnaround,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -97,6 +97,18 @@ struct RecolorSpriteParams {
     preview_path: Option<String>,
     #[schemars(description = "Nearest-neighbor zoom factor (1..=16; defaults to 8 for <=128px, 4 otherwise)")]
     preview_scale: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct PackSpriteSheetParams {
+    #[schemars(description = "Multi-sprite / icon atlas synthesis specification")]
+    spec: AtlasSpec,
+    #[schemars(description = "Optional path to write the 1x packed atlas PNG")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot AtlasTexture frame metadata JSON")]
+    meta_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -521,6 +533,60 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&recolored.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Synthesizes multiple named SpriteRecipe entries and packs them into one atlas PNG + metadata.
+    #[tool(
+        name = "pack_sprite_sheet",
+        description = "Synthesize multiple named SpriteRecipe entries into one packed atlas PNG with configurable columns, padding, optional trimming, Godot frame metadata, and grid preview"
+    )]
+    async fn pack_sprite_sheet_tool(
+        &self,
+        Parameters(params): Parameters<PackSpriteSheetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let packed = match pack_sprite_sheet(&params.spec) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &packed.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &packed.preview_png_bytes)?;
+        }
+
+        #[derive(Serialize)]
+        struct AtlasSummary {
+            stats: pixcraft_core::CanvasStats,
+            meta: AtlasMeta,
+            output_path: Option<String>,
+            preview_path: Option<String>,
+            meta_path: Option<String>,
+        }
+
+        let summary = AtlasSummary {
+            stats: packed.stats,
+            meta: packed.meta,
+            output_path: params.output_path,
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&packed.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -529,7 +595,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
             )
     }
 }
@@ -593,6 +659,7 @@ mod tests {
         assert!(tool_names.contains(&"build_ui_panel".to_string()));
         assert!(tool_names.contains(&"build_fx_sheet".to_string()));
         assert!(tool_names.contains(&"recolor_sprite".to_string()));
+        assert!(tool_names.contains(&"pack_sprite_sheet".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

@@ -3,10 +3,11 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    AtlasSpec, DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteRecipe,
-    UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec, atlas_to_godot_tres,
-    build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, demo_atlas_spec,
-    demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
+    AtlasSpec, DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteAnimSpec,
+    SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec,
+    anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet, build_ui_panel,
+    build_wang_tileset, compose_sprite, demo_atlas_spec, demo_fx_spec, demo_sprite_anim_spec,
+    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
     fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
     resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
     wang_tileset_to_godot_tres,
@@ -73,6 +74,16 @@ enum CliFxStyle {
     PoisonCloud,
     FrostShatter,
     PortalPulse,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliSpriteMotion {
+    Bob,
+    SquashStretch,
+    HitFlash,
+    RotateSnap,
+    PulseOutline,
+    Shiver,
 }
 
 #[derive(Subcommand)]
@@ -192,6 +203,25 @@ enum Command {
         padding: Option<u32>,
         #[arg(long)]
         trim: bool,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
+    },
+    /// Animate any 2D SpriteRecipe into a pixel-locked flipbook strip + Godot SpriteFrames.
+    Animate {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        motion: Option<CliSpriteMotion>,
+        #[arg(long)]
+        frames: Option<u32>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -534,6 +564,59 @@ fn main() -> anyhow::Result<()> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "stats": packed.stats,
                     "meta": packed.meta,
+                }))?
+            );
+        }
+        Command::Animate {
+            spec,
+            motion,
+            frames,
+            out,
+            preview,
+            meta,
+            tres,
+            res_path,
+        } => {
+            let mut anim_spec: SpriteAnimSpec = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path).with_context(|| {
+                        format!("failed reading sprite anim spec {}", path.display())
+                    })?;
+                    serde_json::from_str(&raw).context("failed parsing SpriteAnimSpec JSON")?
+                }
+                None => demo_sprite_anim_spec(),
+            };
+            if let Some(m) = motion {
+                anim_spec.motion = match m {
+                    CliSpriteMotion::Bob => SpriteMotion::Bob,
+                    CliSpriteMotion::SquashStretch => SpriteMotion::SquashStretch,
+                    CliSpriteMotion::HitFlash => SpriteMotion::HitFlash,
+                    CliSpriteMotion::RotateSnap => SpriteMotion::RotateSnap,
+                    CliSpriteMotion::PulseOutline => SpriteMotion::PulseOutline,
+                    CliSpriteMotion::Shiver => SpriteMotion::Shiver,
+                };
+            }
+            if let Some(f) = frames {
+                anim_spec.frame_count = f;
+            }
+            let anim = animate_sprite(&anim_spec)?;
+            write_bytes(&out, &anim.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &anim.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&anim.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            if let Some(tres_path) = tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "anim.png");
+                write_bytes(&tres_path, anim2d_to_godot_tres(&anim.meta, &res).as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": anim.stats,
+                    "meta": anim.meta,
                 }))?
             );
         }

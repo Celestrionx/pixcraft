@@ -4,13 +4,13 @@ use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
     Easing, FxStyle, GradientDirection, MaterialPattern, MaterialRamp, OutlineSpec, Palette,
     PaletteSpec, PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas,
-    PixelFont, ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout,
-    atlas_to_godot_tres, build_fx_sheet, build_ui_panel, build_wang_tileset, canonical_masks,
-    compose_sprite, demo_atlas_spec, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec,
-    demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text,
-    pack_sprite_sheet, recolor_png_bytes, render_turnaround, resolve_res_path,
-    sample_material_pixel, turnaround_to_godot_tres, ui_panel_to_godot_tres,
-    wang_tileset_to_godot_tres,
+    PixelFont, ShadeSpec, SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout,
+    anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet, build_ui_panel,
+    build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec, demo_fx_spec,
+    demo_sprite_anim_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
+    demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text, pack_sprite_sheet,
+    recolor_png_bytes, render_turnaround, resolve_res_path, sample_material_pixel,
+    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 
 #[test]
@@ -1040,4 +1040,56 @@ fn polygons_and_dither_gradients_preserve_purity_tips_and_bayer_checks() {
             }
         }
     }
+}
+
+#[test]
+fn sprite_animator_enforces_purity_distinct_frames_and_godot_tres() {
+    let base = demo_sprite_anim_spec();
+    let palette = Palette::resolve(&base.recipe.palette).unwrap();
+    let allowed: HashSet<[u8; 3]> = palette.colors().iter().copied().collect();
+
+    for motion in [
+        SpriteMotion::Bob,
+        SpriteMotion::SquashStretch,
+        SpriteMotion::HitFlash,
+        SpriteMotion::RotateSnap,
+        SpriteMotion::PulseOutline,
+        SpriteMotion::Shiver,
+    ] {
+        let mut spec = base.clone();
+        spec.motion = motion;
+        let out = animate_sprite(&spec).expect("2D sprite animation renders");
+        assert_eq!(out.canvas.width(), 16 * 4);
+        assert_eq!(out.canvas.height(), 16);
+        assert_eq!(out.meta.frames.len(), 4);
+
+        for px in out.canvas.pixels() {
+            assert!(px[3] == 0 || px[3] == 255);
+            if px[3] == 255 {
+                assert!(allowed.contains(&[px[0], px[1], px[2]]));
+            }
+        }
+
+        let canvas = &out.canvas;
+        let f0: Vec<_> = (0..16)
+            .flat_map(|y| (0..16).map(move |x| canvas.get_pixel(x, y).unwrap()))
+            .collect();
+        let f1: Vec<_> = (0..16)
+            .flat_map(|y| (16..32).map(move |x| canvas.get_pixel(x, y).unwrap()))
+            .collect();
+        assert_ne!(f0, f1, "motion {motion:?} frames 0 and 1 must differ");
+    }
+
+    let bob_out = animate_sprite(&base).unwrap();
+    let tres = anim2d_to_godot_tres(&bob_out.meta, "res://assets/hero_bob.png");
+    assert!(tres.contains("[gd_resource type=\"SpriteFrames\" load_steps=6 format=3]"));
+    assert!(tres.contains("\"name\": &\"bob\""));
+
+    let mut bad_frames = base.clone();
+    bad_frames.frame_count = 1;
+    assert!(matches!(animate_sprite(&bad_frames), Err(PixError::InvalidRecipe(_))));
+
+    let mut bad_fps = base;
+    bad_fps.fps = 0.0;
+    assert!(matches!(animate_sprite(&bad_fps), Err(PixError::InvalidRecipe(_))));
 }

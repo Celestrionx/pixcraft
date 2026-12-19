@@ -3,11 +3,11 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
     AtlasMeta, AtlasSpec, FxSheetMeta, FxSpec, NineSliceMeta, PaletteSwapSpec, PixelCanvas,
-    SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe, WangAtlasMeta, WangSpec,
-    atlas_to_godot_tres, build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite,
-    fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
-    resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
-    wang_tileset_to_godot_tres,
+    SpriteAnimMeta, SpriteAnimSpec, SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe,
+    WangAtlasMeta, WangSpec, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres,
+    build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, fx_sheet_to_godot_tres,
+    list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround, resolve_res_path,
+    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -126,6 +126,22 @@ struct PackSpriteSheetParams {
     #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot AtlasTexture frame metadata JSON")]
+    meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 SpriteFrames .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct AnimateSpriteParams {
+    #[schemars(description = "Procedural 2D sprite flipbook animation specification")]
+    spec: SpriteAnimSpec,
+    #[schemars(description = "Optional path to write the 1x flipbook strip PNG")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write SpriteFrames JSON metadata")]
     meta_path: Option<String>,
     #[schemars(description = "Optional path to write Godot 4 SpriteFrames .tres resource")]
     tres_path: Option<String>,
@@ -685,6 +701,73 @@ impl PixcraftServer {
             ContentBlock::image(preview_png_b64(&packed.preview_png_bytes), "image/png"),
         ]))
     }
+
+    /// Animates a 2D SpriteRecipe into a pixel-locked flipbook sprite strip + Godot SpriteFrames.
+    #[tool(
+        name = "animate_sprite",
+        description = "Synthesize a multi-frame pixel-locked 2D flipbook animation strip (bob, squash_stretch, hit_flash, rotate_snap, pulse_outline, shiver) from any SpriteRecipe with Godot metadata/.tres export"
+    )]
+    async fn animate_sprite_tool(
+        &self,
+        Parameters(params): Parameters<AnimateSpriteParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let anim = match animate_sprite(&params.spec) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &anim.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &anim.preview_png_bytes)?;
+        }
+
+        #[derive(Serialize)]
+        struct AnimSummary {
+            stats: pixcraft_core::CanvasStats,
+            meta: SpriteAnimMeta,
+            output_path: Option<String>,
+            preview_path: Option<String>,
+            meta_path: Option<String>,
+            tres_path: Option<String>,
+        }
+
+        let summary = AnimSummary {
+            stats: anim.stats,
+            meta: anim.meta,
+            output_path: params.output_path.clone(),
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "anim.png",
+            );
+            write_file_bytes(
+                tres_out,
+                anim2d_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&anim.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -693,7 +776,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, compose_sprite, animate_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
             )
     }
 }
@@ -758,6 +841,7 @@ mod tests {
         assert!(tool_names.contains(&"build_fx_sheet".to_string()));
         assert!(tool_names.contains(&"recolor_sprite".to_string()));
         assert!(tool_names.contains(&"pack_sprite_sheet".to_string()));
+        assert!(tool_names.contains(&"animate_sprite".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
     }
 }

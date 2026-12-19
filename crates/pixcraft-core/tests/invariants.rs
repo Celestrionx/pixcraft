@@ -4,11 +4,12 @@ use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
     Easing, FxStyle, MaterialPattern, MaterialRamp, OutlineSpec, Palette, PaletteSpec,
     PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas, PixelFont,
-    ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet,
-    build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec,
-    demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
-    list_presets, measure_text, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
-    sample_material_pixel,
+    ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, atlas_to_godot_tres,
+    build_fx_sheet, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite,
+    demo_atlas_spec, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
+    demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text, pack_sprite_sheet,
+    recolor_png_bytes, render_turnaround, resolve_res_path, sample_material_pixel,
+    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 
 #[test]
@@ -894,4 +895,54 @@ fn bitmap_font_renders_crisp_unmirrored_glyphs_and_drop_shadows() {
             assert!(allowed.contains(&[px[0], px[1], px[2]]));
         }
     }
+}
+
+#[test]
+fn godot_tres_exporters_emit_valid_format3_resources_for_all_sheet_types() {
+    assert_eq!(
+        resolve_res_path(None, Some("assets/ui/panel.png"), "fallback.png"),
+        "res://assets/ui/panel.png"
+    );
+    assert_eq!(
+        resolve_res_path(Some("res://custom/hero.png"), None, "fallback.png"),
+        "res://custom/hero.png"
+    );
+
+    // 1. StyleBoxTexture
+    let panel = build_ui_panel(&demo_ui_panel_spec()).unwrap();
+    let style_tres = ui_panel_to_godot_tres(&panel.meta, "res://assets/ui/panel.png");
+    assert!(style_tres.contains("[gd_resource type=\"StyleBoxTexture\" load_steps=2 format=3]"));
+    assert!(style_tres.contains("texture_margin_left = 6.0"));
+    assert!(style_tres.contains("axis_stretch_horizontal = 1"));
+
+    // 2. TileSet (Blob47)
+    let wang = build_wang_tileset(&demo_wang_spec()).unwrap();
+    let tile_tres = wang_tileset_to_godot_tres(&wang.meta, "res://assets/tiles/wall.png");
+    assert!(tile_tres.contains("[gd_resource type=\"TileSet\" load_steps=3 format=3]"));
+    assert!(tile_tres.contains("terrain_set_0/mode = 0"));
+    assert!(tile_tres.contains("terrains_peering_bit/top_side = 0"));
+    assert!(tile_tres.contains("terrains_peering_bit/top_right_corner = 0"));
+
+    // 3. SpriteFrames (FxSheetMeta)
+    let fx = build_fx_sheet(&demo_fx_spec()).unwrap();
+    let fx_tres = fx_sheet_to_godot_tres(&fx.meta, "res://assets/fx/slash.png");
+    assert!(fx_tres.contains("[gd_resource type=\"SpriteFrames\" load_steps=7 format=3]"));
+    assert!(fx_tres.contains("\"name\": &\"fx\""));
+    assert!(fx_tres.contains("region = Rect2(128, 0, 32, 32)"));
+
+    // 4. SpriteFrames (SpriteSheetMeta)
+    let turnaround = render_turnaround(&demo_voxel_recipe()).unwrap();
+    let rig_tres = turnaround_to_godot_tres(&turnaround.meta, "res://assets/hero/hero.png");
+    assert!(rig_tres.contains("[gd_resource type=\"SpriteFrames\" load_steps=18 format=3]"));
+    assert!(rig_tres.contains("\"name\": &\"south\""));
+    assert!(rig_tres.contains("\"name\": &\"west\""));
+
+    // 5. Trimmed AtlasMeta with margin Rect2
+    let mut trimmed_spec = demo_atlas_spec();
+    trimmed_spec.trim_to_content = true;
+    let atlas = pack_sprite_sheet(&trimmed_spec).unwrap();
+    let atlas_tres = atlas_to_godot_tres(&atlas.meta, "res://assets/ui/icons.png");
+    assert!(atlas_tres.contains("[gd_resource type=\"SpriteFrames\" load_steps=6 format=3]"));
+    assert!(atlas_tres.contains("\"name\": &\"potion\""));
+    assert!(atlas_tres.contains("margin = Rect2("));
 }

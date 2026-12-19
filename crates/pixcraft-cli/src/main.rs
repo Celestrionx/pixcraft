@@ -8,9 +8,9 @@ use pixcraft_core::{
     anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet, build_ui_panel,
     build_wang_tileset, compose_sprite, demo_atlas_spec, demo_fx_spec, demo_sprite_anim_spec,
     demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
-    fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
-    resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
-    wang_tileset_to_godot_tres,
+    fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, parse_palette_text,
+    recolor_png_bytes, render_turnaround, resolve_res_path, turnaround_to_godot_tres,
+    ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 
 #[derive(Parser)]
@@ -235,6 +235,11 @@ enum Command {
     },
     /// Print built-in palette presets as JSON.
     Palettes,
+    /// Parse a GIMP .gpl, Lospec .hex, or JASC .pal palette file into normalized JSON hex colors.
+    ParsePalette {
+        #[arg(long)]
+        input: PathBuf,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -622,6 +627,12 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Palettes => {
             println!("{}", serde_json::to_string_pretty(&list_presets())?);
+        }
+        Command::ParsePalette { input } => {
+            let raw = fs::read_to_string(&input)
+                .with_context(|| format!("failed reading palette {}", input.display()))?;
+            let parsed = parse_palette_text(&raw)?;
+            println!("{}", serde_json::to_string_pretty(&parsed)?);
         }
     }
     Ok(())

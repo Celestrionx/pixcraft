@@ -3,11 +3,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::PixError;
 
-/// Named preset or explicit hex palette specification.
+/// Built-in preset name (`"db16"`, `"db32"`, `"pico8"`, `"gb"`, `"sweetie16"`, `"endesga32"`, `"apollo"`, `"endesga64"`) or explicit hex colors.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum PaletteSpec {
-    /// Preset name: `"db16"`, `"db32"`, `"pico8"`, or `"gb"`.
+    /// Preset name: `"db16"`, `"db32"`, `"pico8"`, `"gb"`, `"sweetie16"`, `"endesga32"`, `"apollo"`, or `"endesga64"`.
     Preset(String),
     /// Explicit hex colors (`#RRGGBB` or `RRGGBB`).
     Custom(Vec<String>),
@@ -252,17 +252,156 @@ fn curated_ramp_step(base: [u8; 3], step: i8) -> Option<[u8; 3]> {
 
 /// Lists all built-in palette presets with their hex definitions.
 pub fn list_presets() -> Vec<PaletteInfo> {
-    ["db16", "db32", "pico8", "gb"]
-        .into_iter()
-        .map(|name| {
-            let hexes = preset_hexes(name).expect("hardcoded preset exists");
-            PaletteInfo {
-                name,
-                count: hexes.len(),
-                colors: hexes.iter().map(|s| (*s).to_string()).collect(),
+    [
+        "db16",
+        "db32",
+        "pico8",
+        "gb",
+        "sweetie16",
+        "endesga32",
+        "apollo",
+        "endesga64",
+    ]
+    .into_iter()
+    .map(|name| {
+        let hexes = preset_hexes(name).expect("hardcoded preset exists");
+        PaletteInfo {
+            name,
+            count: hexes.len(),
+            colors: hexes.iter().map(|s| (*s).to_string()).collect(),
+        }
+    })
+    .collect()
+}
+
+/// Detected external palette file syntax.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteFormat {
+    Gpl,
+    Hex,
+    Pal,
+}
+
+/// Normalized result of parsing a GIMP `.gpl`, Lospec `.hex`, or JASC `.pal` text palette.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ParsedPalette {
+    pub name: Option<String>,
+    pub format: PaletteFormat,
+    pub count: usize,
+    pub colors: Vec<String>,
+}
+
+/// Parses palette text in GIMP `.gpl`, Lospec `.hex`, or JASC `.pal` format without filesystem IO.
+pub fn parse_palette_text(raw: &str) -> Result<ParsedPalette, PixError> {
+    let lines: Vec<&str> = raw.lines().map(str::trim).collect();
+    let first_non_empty = lines
+        .iter()
+        .copied()
+        .find(|l| !l.is_empty())
+        .ok_or_else(|| PixError::InvalidPalette("palette text cannot be empty".into()))?;
+
+    if first_non_empty.eq_ignore_ascii_case("GIMP Palette") {
+        parse_gpl(&lines)
+    } else if first_non_empty.eq_ignore_ascii_case("JASC-PAL") {
+        parse_jasc_pal(&lines)
+    } else {
+        parse_hex_lines(&lines)
+    }
+}
+
+fn parse_gpl(lines: &[&str]) -> Result<ParsedPalette, PixError> {
+    let mut name = None;
+    let mut colors = Vec::new();
+    for &line in lines.iter().skip(1) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Name:") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                name = Some(trimmed.to_string());
             }
-        })
-        .collect()
+            continue;
+        }
+        if line.starts_with("Columns:") {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let (Some(r), Some(g), Some(b)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(PixError::InvalidPalette(format!("invalid GPL entry '{line}'")));
+        };
+        let rgb = [parse_u8_dec(r, line)?, parse_u8_dec(g, line)?, parse_u8_dec(b, line)?];
+        colors.push(format_hex_rgb(rgb));
+    }
+    if colors.is_empty() {
+        return Err(PixError::InvalidPalette("GPL palette contains no colors".into()));
+    }
+    Ok(ParsedPalette {
+        name,
+        format: PaletteFormat::Gpl,
+        count: colors.len(),
+        colors,
+    })
+}
+
+fn parse_jasc_pal(lines: &[&str]) -> Result<ParsedPalette, PixError> {
+    let non_empty: Vec<&str> = lines.iter().copied().filter(|l| !l.is_empty()).collect();
+    if non_empty.len() < 4 {
+        return Err(PixError::InvalidPalette("incomplete JASC-PAL header".into()));
+    }
+    let mut colors = Vec::new();
+    for &line in &non_empty[3..] {
+        let mut parts = line.split_whitespace();
+        let (Some(r), Some(g), Some(b)) = (parts.next(), parts.next(), parts.next()) else {
+            return Err(PixError::InvalidPalette(format!("invalid PAL entry '{line}'")));
+        };
+        let rgb = [parse_u8_dec(r, line)?, parse_u8_dec(g, line)?, parse_u8_dec(b, line)?];
+        colors.push(format_hex_rgb(rgb));
+    }
+    if colors.is_empty() {
+        return Err(PixError::InvalidPalette("PAL palette contains no colors".into()));
+    }
+    Ok(ParsedPalette {
+        name: None,
+        format: PaletteFormat::Pal,
+        count: colors.len(),
+        colors,
+    })
+}
+
+fn parse_hex_lines(lines: &[&str]) -> Result<ParsedPalette, PixError> {
+    let mut colors = Vec::new();
+    for &line in lines {
+        if line.is_empty() || line.starts_with("//") || line.starts_with(';') {
+            continue;
+        }
+        let token = line.split_whitespace().next().unwrap_or(line);
+        let bare = token.strip_prefix('#').unwrap_or(token);
+        if (bare.len() == 6 || bare.len() == 8) && bare.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let [r, g, b, _] = parse_hex_rgba(token)?;
+            colors.push(format_hex_rgb([r, g, b]));
+        } else if line.starts_with('#') {
+            // Treat non-hex `# ...` banner lines in `.hex`/`.txt` exports as comments.
+            continue;
+        } else {
+            return Err(PixError::InvalidHexColor(line.to_string()));
+        }
+    }
+    if colors.is_empty() {
+        return Err(PixError::InvalidPalette("no valid hex colors found".into()));
+    }
+    Ok(ParsedPalette {
+        name: None,
+        format: PaletteFormat::Hex,
+        count: colors.len(),
+        colors,
+    })
+}
+
+fn parse_u8_dec(raw: &str, full_line: &str) -> Result<u8, PixError> {
+    raw.parse::<u8>()
+        .map_err(|_| PixError::InvalidPalette(format!("invalid RGB byte '{raw}' in '{full_line}'")))
 }
 
 /// Parses `#RRGGBB`, `RRGGBB`, `#RRGGBBAA`, or `RRGGBBAA` into `[r, g, b, a]`.
@@ -301,6 +440,10 @@ fn preset_hexes(name: &str) -> Option<&'static [&'static str]> {
         "db32" => Some(&DB32),
         "pico8" => Some(&PICO8),
         "gb" => Some(&GB),
+        "sweetie16" => Some(&SWEETIE16),
+        "endesga32" => Some(&ENDESGA32),
+        "apollo" => Some(&APOLLO),
+        "endesga64" => Some(&ENDESGA64),
         _ => None,
     }
 }
@@ -323,3 +466,35 @@ const PICO8: [&str; 16] = [
 ];
 
 const GB: [&str; 4] = ["#0f380f", "#306230", "#8bac0f", "#9bbc0f"];
+
+const SWEETIE16: [&str; 16] = [
+    "#1a1c2c", "#5d275d", "#b13e53", "#ef7d57", "#ffcd75", "#a7f070", "#38b764", "#257179",
+    "#29366f", "#3b5dc9", "#41a6f6", "#73eff7", "#f4f4f4", "#94b0c2", "#566c86", "#333c57",
+];
+
+const ENDESGA32: [&str; 32] = [
+    "#be4a2f", "#d77643", "#ead4aa", "#e4a672", "#b86f50", "#733e39", "#3e2731", "#a22633",
+    "#e43b44", "#f77622", "#feae34", "#fee761", "#63c74d", "#3e8948", "#265c42", "#193c3e",
+    "#124e89", "#0099db", "#2ce8f5", "#ffffff", "#c0cbdc", "#8b9bb4", "#5a6988", "#3a4466",
+    "#262b44", "#181425", "#ff0044", "#68386c", "#b55088", "#f6757a", "#e8b796", "#c28569",
+];
+
+const APOLLO: [&str; 46] = [
+    "#172038", "#253a5e", "#3c5e8b", "#4f8fba", "#73bed3", "#a4dddb", "#19332d", "#25562e",
+    "#468232", "#75a743", "#a8ca58", "#d0da91", "#4d2b32", "#7a4841", "#ad7757", "#c09473",
+    "#d7b594", "#e7d5b3", "#341c27", "#602c2c", "#884b2b", "#be772b", "#de9e41", "#e8c170",
+    "#241527", "#411d31", "#752438", "#a53030", "#cf573c", "#da863e", "#1e1d39", "#402751",
+    "#7a367b", "#a23e8c", "#c65197", "#df84a5", "#090a14", "#10141f", "#151d28", "#202e37",
+    "#394a50", "#577277", "#819796", "#a8b5b2", "#c7cfcc", "#ebede9",
+];
+
+const ENDESGA64: [&str; 64] = [
+    "#ff0040", "#131313", "#1b1b1b", "#272727", "#3d3d3d", "#5d5d5d", "#858585", "#b4b4b4",
+    "#ffffff", "#c7cfdd", "#92a1b9", "#657392", "#424c6e", "#2a2f4e", "#1a1932", "#0e071b",
+    "#1c121c", "#391f21", "#5d2c28", "#8a4836", "#bf6f4a", "#e69c69", "#f6ca9f", "#f9e6cf",
+    "#edab50", "#e07438", "#c64524", "#8e251d", "#ff5000", "#ed7614", "#ffa214", "#ffc825",
+    "#ffeb57", "#d3fc7e", "#99e65f", "#5ac54f", "#33984b", "#1e6f50", "#134c4c", "#0c2e44",
+    "#00396d", "#0069aa", "#0098dc", "#00cdf9", "#0cf1ff", "#94fdff", "#fdd2ed", "#f389f5",
+    "#db3ffd", "#7a09fa", "#3003d9", "#0c0293", "#03193f", "#3b1443", "#622461", "#93388f",
+    "#ca52c9", "#c85086", "#f68187", "#f5555d", "#ea323c", "#c42430", "#891e2b", "#571c27",
+];

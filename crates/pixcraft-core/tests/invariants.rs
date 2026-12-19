@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, HashSet};
 
 use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
-    Easing, FxStyle, MaterialPattern, MaterialRamp, OutlineSpec, Palette, PaletteSpec,
-    PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas, PixelFont,
-    ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, atlas_to_godot_tres,
-    build_fx_sheet, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite,
-    demo_atlas_spec, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
-    demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text, pack_sprite_sheet,
-    recolor_png_bytes, render_turnaround, resolve_res_path, sample_material_pixel,
-    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
+    Easing, FxStyle, GradientDirection, MaterialPattern, MaterialRamp, OutlineSpec, Palette,
+    PaletteSpec, PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas,
+    PixelFont, ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout,
+    atlas_to_godot_tres, build_fx_sheet, build_ui_panel, build_wang_tileset, canonical_masks,
+    compose_sprite, demo_atlas_spec, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec,
+    demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text,
+    pack_sprite_sheet, recolor_png_bytes, render_turnaround, resolve_res_path,
+    sample_material_pixel, turnaround_to_godot_tres, ui_panel_to_godot_tres,
+    wang_tileset_to_godot_tres,
 };
 
 #[test]
@@ -945,4 +946,98 @@ fn godot_tres_exporters_emit_valid_format3_resources_for_all_sheet_types() {
     assert!(atlas_tres.contains("[gd_resource type=\"SpriteFrames\" load_steps=6 format=3]"));
     assert!(atlas_tres.contains("\"name\": &\"potion\""));
     assert!(atlas_tres.contains("margin = Rect2("));
+}
+
+#[test]
+fn polygons_and_dither_gradients_preserve_purity_tips_and_bayer_checks() {
+    // 1. Scanline polygon with sharp apex/tips + mirror_x symmetry + <3 vertex rejection
+    let gem_recipe = SpriteRecipe {
+        width: 16,
+        height: 16,
+        palette: PaletteSpec::Preset("db16".into()),
+        mirror_x: true,
+        layers: vec![DrawOp::Polygon {
+            points: vec![[7, 1], [3, 7], [7, 14]],
+            color: ColorRef::Index(13), // #6dc2ca cyan gem half mirrored to 16px crystal
+            mirror_x: None,
+        }],
+        shade: None,
+        outline: Some(OutlineSpec {
+            color: ColorRef::Index(0),
+            eight_way: false,
+        }),
+        palette_swap: None,
+        preview_scale: 8,
+    };
+    let gem = compose_sprite(&gem_recipe).expect("mirrored gem polygon composes");
+    assert_eq!(gem.canvas.get_pixel(7, 1), Some([0x6d, 0xc2, 0xca, 0xff]));
+    assert_eq!(gem.canvas.get_pixel(8, 1), Some([0x6d, 0xc2, 0xca, 0xff]));
+    assert_eq!(gem.canvas.get_pixel(5, 7), Some([0x6d, 0xc2, 0xca, 0xff]));
+    assert_eq!(gem.canvas.get_pixel(10, 7), Some([0x6d, 0xc2, 0xca, 0xff]));
+    assert_eq!(gem.canvas.get_pixel(7, 0), Some([0x14, 0x0c, 0x1c, 0xff]));
+
+    let mut bad_poly = gem_recipe.clone();
+    bad_poly.layers = vec![DrawOp::Polygon {
+        points: vec![[1, 1], [5, 5]],
+        color: ColorRef::Index(6),
+        mirror_x: None,
+    }];
+    assert!(matches!(compose_sprite(&bad_poly), Err(PixError::InvalidRecipe(_))));
+
+    // 2. Bayer 4x4 ordered-dither gradients across all 4 directions stay strictly in [from, to]
+    let db16 = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
+    let from_rgb = db16.get(2).unwrap(); // #30346d deep navy
+    let to_rgb = db16.get(8).unwrap();   // #597dce bright blue
+    for dir in [
+        GradientDirection::Vertical,
+        GradientDirection::Horizontal,
+        GradientDirection::Diagonal,
+        GradientDirection::Radial,
+    ] {
+        let sky_recipe = SpriteRecipe {
+            width: 16,
+            height: 16,
+            palette: PaletteSpec::Preset("db16".into()),
+            mirror_x: false,
+            layers: vec![DrawOp::DitherGradient {
+                x: 0,
+                y: 0,
+                w: 16,
+                h: 16,
+                from: ColorRef::Index(2),
+                to: ColorRef::Index(8),
+                direction: dir,
+                mirror_x: None,
+            }],
+            shade: None,
+            outline: None,
+            palette_swap: None,
+            preview_scale: 4,
+        };
+        let sky = compose_sprite(&sky_recipe).expect("dither gradient composes");
+        assert_eq!(sky.stats.palette_colors_used.len(), 2, "dir {dir:?} must dither both colors");
+        for px in sky.canvas.pixels() {
+            assert_eq!(px[3], 255);
+            let rgb = [px[0], px[1], px[2]];
+            assert!(rgb == from_rgb || rgb == to_rgb);
+        }
+        match dir {
+            GradientDirection::Vertical => {
+                assert_eq!(sky.canvas.get_pixel(0, 0), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
+                assert_eq!(sky.canvas.get_pixel(0, 15), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+            }
+            GradientDirection::Horizontal => {
+                assert_eq!(sky.canvas.get_pixel(0, 0), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
+                assert_eq!(sky.canvas.get_pixel(15, 0), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+            }
+            GradientDirection::Diagonal => {
+                assert_eq!(sky.canvas.get_pixel(0, 0), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
+                assert_eq!(sky.canvas.get_pixel(15, 15), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+            }
+            GradientDirection::Radial => {
+                assert_eq!(sky.canvas.get_pixel(8, 8), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
+                assert_eq!(sky.canvas.get_pixel(0, 0), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+            }
+        }
+    }
 }

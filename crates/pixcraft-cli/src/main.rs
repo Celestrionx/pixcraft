@@ -3,10 +3,10 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    DirectionMode, FxSpec, FxStyle, PaletteSwapSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
-    VoxelRecipe, WangLayout, WangSpec, build_fx_sheet, build_ui_panel, build_wang_tileset,
-    compose_sprite, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
-    demo_wang_spec, list_presets, recolor_png_bytes, render_turnaround,
+    DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteRecipe, UiPanelSpec,
+    UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec, build_fx_sheet, build_ui_panel,
+    build_wang_tileset, compose_sprite, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec,
+    demo_voxel_recipe, demo_wang_spec, list_presets, recolor_png_bytes, render_turnaround,
 };
 
 #[derive(Parser)]
@@ -20,6 +20,17 @@ struct Cli {
 enum CliWangLayout {
     Cardinal16,
     Blob47,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliMaterialPattern {
+    Speckle,
+    Brick,
+    Cobble,
+    Wood,
+    Moss,
+    Water,
+    Stone,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -87,6 +98,8 @@ enum Command {
         layout: Option<CliWangLayout>,
         #[arg(long)]
         tile_size: Option<u32>,
+        #[arg(long, value_enum)]
+        material: Option<CliMaterialPattern>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -176,6 +189,7 @@ fn main() -> anyhow::Result<()> {
             spec,
             layout,
             tile_size,
+            material,
             out,
             preview,
             meta,
@@ -196,6 +210,17 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(ts) = tile_size {
                 wang_spec.tile_size = ts;
+            }
+            if let Some(mat) = material {
+                wang_spec.material = match mat {
+                    CliMaterialPattern::Speckle => MaterialPattern::Speckle,
+                    CliMaterialPattern::Brick => MaterialPattern::Brick,
+                    CliMaterialPattern::Cobble => MaterialPattern::Cobble,
+                    CliMaterialPattern::Wood => MaterialPattern::Wood,
+                    CliMaterialPattern::Moss => MaterialPattern::Moss,
+                    CliMaterialPattern::Water => MaterialPattern::Water,
+                    CliMaterialPattern::Stone => MaterialPattern::Stone,
+                };
             }
             let tileset = build_wang_tileset(&wang_spec)?;
             write_bytes(&out, &tileset.png_bytes)?;

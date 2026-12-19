@@ -1,7 +1,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CanvasStats, ColorRef, Palette, PaletteSpec, PixError, PixelCanvas};
+use crate::{
+    CanvasStats, ColorRef, MaterialPattern, MaterialRamp, Palette, PaletteSpec, PixError,
+    PixelCanvas, materials::hash2d, sample_material_pixel,
+};
 
 pub const BIT_N: u8 = 1 << 0;
 pub const BIT_NE: u8 = 1 << 1;
@@ -37,6 +40,8 @@ pub struct WangSpec {
     pub edge_color: Option<ColorRef>,
     #[serde(default)]
     pub outline_color: Option<ColorRef>,
+    #[serde(default)]
+    pub material: MaterialPattern,
     #[serde(default)]
     pub seed: u32,
     #[serde(default = "default_wang_preview_scale")]
@@ -186,6 +191,7 @@ pub fn build_wang_tileset(spec: &WangSpec) -> Result<WangTileset, PixError> {
         edge,
         edge_lo,
         outline,
+        ramp: MaterialRamp::from_palette(&palette, fill, spec.edge_color.as_ref().map(|_| edge)),
     };
 
     for (index, &mask) in masks.iter().enumerate() {
@@ -198,6 +204,7 @@ pub fn build_wang_tileset(spec: &WangSpec) -> Result<WangTileset, PixError> {
             spec.tile_size,
             mask,
             &colors,
+            spec.material,
             spec.seed,
         );
         tiles.push(WangTileMeta {
@@ -240,6 +247,7 @@ pub fn demo_wang_spec() -> WangSpec {
         fill_color: ColorRef::Index(11),
         edge_color: Some(ColorRef::Index(4)),
         outline_color: Some(ColorRef::Index(0)),
+        material: MaterialPattern::Speckle,
         seed: 7,
         preview_scale: 4,
     }
@@ -252,8 +260,10 @@ struct TileColors {
     edge: [u8; 3],
     edge_lo: [u8; 3],
     outline: [u8; 3],
+    ramp: MaterialRamp,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_tile(
     canvas: &mut PixelCanvas,
     ox: u32,
@@ -261,6 +271,7 @@ fn paint_tile(
     ts: u32,
     mask: u8,
     c: &TileColors,
+    material: MaterialPattern,
     seed: u32,
 ) {
     let n = mask & BIT_N != 0;
@@ -313,11 +324,11 @@ fn paint_tile(
                 c.fill_hi
             } else if (!e && px == max_c - 1) || is_inner_corner_bevel {
                 c.fill_lo
-            } else {
-                // Keep 2px edge band uniform so connected tiles tile seamlessly with zero visible seams.
+            } else if material == MaterialPattern::Speckle {
+                // Keep 2px edge band uniform so connected speckle tiles have zero visible seams.
                 let interior = px >= 2 && py >= 2 && px + 2 < ts && py + 2 < ts;
                 if interior {
-                    let h = tile_noise(px, py, seed.wrapping_add(u32::from(mask) * 31));
+                    let h = hash2d(px, py, seed.wrapping_add(u32::from(mask) * 31));
                     if h < 14 {
                         c.fill_hi
                     } else if h > 240 {
@@ -328,19 +339,15 @@ fn paint_tile(
                 } else {
                     c.fill
                 }
+            } else {
+                // Sample geometric/organic material patterns with a shared periodic seed so
+                // connected tile edges flow seamlessly across tile boundaries.
+                sample_material_pixel(material, px as i32, py as i32, ts, seed, &c.ramp)
             };
 
             canvas.set_pixel((ox + px) as i32, (oy + py) as i32, [rgb[0], rgb[1], rgb[2], 255], false);
         }
     }
-}
-
-fn tile_noise(x: u32, y: u32, seed: u32) -> u8 {
-    let mut v = x.wrapping_mul(374_761_393)
-        ^ y.wrapping_mul(668_265_263)
-        ^ seed.wrapping_mul(1_442_695_041);
-    v = (v ^ (v >> 13)).wrapping_mul(1_274_126_177);
-    ((v ^ (v >> 16)) & 0xff) as u8
 }
 
 fn default_tile_size() -> u32 {

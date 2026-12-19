@@ -2,9 +2,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CanvasStats, MaterialPattern, MaterialRamp, Palette, PaletteSpec, PaletteSwapSpec, PixError,
-    PixelCanvas, PixelFont, TextDraw, apply_palette_swap, draw_text, palette::parse_hex_rgba,
-    sample_material_pixel,
+    CanvasStats, GradientDirection, MaterialPattern, MaterialRamp, Palette, PaletteSpec,
+    PaletteSwapSpec, PixError, PixelCanvas, PixelFont, TextDraw, apply_palette_swap, draw_text,
+    palette::parse_hex_rgba, sample_material_pixel,
 };
 
 /// Color reference either by palette index or explicit hex string.
@@ -111,6 +111,24 @@ pub enum DrawOp {
         scale: u32,
         #[serde(default = "default_text_spacing")]
         spacing: u32,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    Polygon {
+        points: Vec<[i32; 2]>,
+        color: ColorRef,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
+    DitherGradient {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        from: ColorRef,
+        to: ColorRef,
+        #[serde(default)]
+        direction: GradientDirection,
         #[serde(default)]
         mirror_x: Option<bool>,
     },
@@ -380,6 +398,37 @@ fn apply_op(
                     mirror_x: mirror_x.unwrap_or(false),
                 },
             )?;
+        }
+        DrawOp::Polygon {
+            points,
+            color,
+            mirror_x,
+        } => {
+            let rgba = color.resolve(palette)?;
+            canvas.draw_polygon(points, rgba, mirror_x.unwrap_or(default_mirror))?;
+        }
+        DrawOp::DitherGradient {
+            x,
+            y,
+            w,
+            h,
+            from,
+            to,
+            direction,
+            mirror_x,
+        } => {
+            let from_rgba = from.resolve(palette)?;
+            let to_rgba = to.resolve(palette)?;
+            canvas.draw_dither_gradient(
+                *x,
+                *y,
+                *w,
+                *h,
+                from_rgba,
+                to_rgba,
+                *direction,
+                mirror_x.unwrap_or(default_mirror),
+            );
         }
     }
     Ok(())

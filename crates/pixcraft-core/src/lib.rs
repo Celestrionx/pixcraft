@@ -18,7 +18,7 @@ pub use atlas::{
     AtlasEntry, AtlasFrameMeta, AtlasMeta, AtlasSpec, PackedAtlas, demo_atlas_spec,
     pack_sprite_sheet,
 };
-pub use canvas::{CanvasStats, PixelCanvas};
+pub use canvas::{CanvasStats, GradientDirection, PixelCanvas};
 pub use error::PixError;
 pub use font::{PixelFont, TextDraw, draw_text, glyph_dimensions, measure_text};
 pub use fx::{FxFrameMeta, FxOutput, FxSheetMeta, FxSpec, FxStyle, build_fx_sheet, demo_fx_spec};

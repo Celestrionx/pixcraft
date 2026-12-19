@@ -9,6 +9,17 @@ pub const MAX_CANVAS_DIM: u32 = 256;
 /// Maximum packed sprite-sheet dimension permitted across multi-dir/multi-frame atlases.
 pub const MAX_SHEET_DIM: u32 = 1024;
 
+/// Axis/pattern direction for Bayer 4x4 ordered-dither gradients.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, schemars::JsonSchema, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GradientDirection {
+    #[default]
+    Vertical,
+    Horizontal,
+    Diagonal,
+    Radial,
+}
+
 const BAYER_4X4: [[u8; 4]; 4] = [
     [0, 8, 2, 10],
     [12, 4, 14, 6],
@@ -207,6 +218,107 @@ impl PixelCanvas {
                 if dist_sq <= r * r {
                     self.set_pixel(px, py, color, mirror_x);
                 }
+            }
+        }
+    }
+
+    /// Draws a filled pixel-locked N-vertex polygon with crisp Bresenham perimeter edges.
+    pub fn draw_polygon(
+        &mut self,
+        points: &[[i32; 2]],
+        color: [u8; 4],
+        mirror_x: bool,
+    ) -> Result<(), PixError> {
+        if points.len() < 3 {
+            return Err(PixError::InvalidRecipe(
+                "polygon requires at least 3 vertices".into(),
+            ));
+        }
+
+        let mut min_y = i32::MAX;
+        let mut max_y = i32::MIN;
+        for &[_, y] in points {
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+
+        let n = points.len();
+        let mut intersections = Vec::with_capacity(n);
+        for py in min_y..=max_y {
+            intersections.clear();
+            let scan_y = py as f32 + 0.5;
+            for i in 0..n {
+                let a = points[i];
+                let b = points[(i + 1) % n];
+                let ay = a[1] as f32 + 0.5;
+                let by = b[1] as f32 + 0.5;
+                if (ay <= scan_y && by > scan_y) || (by <= scan_y && ay > scan_y) {
+                    let ax = a[0] as f32 + 0.5;
+                    let bx = b[0] as f32 + 0.5;
+                    let x = ax + (scan_y - ay) * (bx - ax) / (by - ay);
+                    intersections.push(x);
+                }
+            }
+            intersections.sort_by(f32::total_cmp);
+            for pair in intersections.as_chunks::<2>().0 {
+                let x0 = (pair[0] - 0.5).round() as i32;
+                let x1 = (pair[1] - 0.5).round() as i32;
+                for px in x0..=x1 {
+                    self.set_pixel(px, py, color, mirror_x);
+                }
+            }
+        }
+
+        for i in 0..n {
+            let a = points[i];
+            let b = points[(i + 1) % n];
+            self.draw_line(a[0], a[1], b[0], b[1], color, mirror_x);
+        }
+        Ok(())
+    }
+
+    /// Fills `[x, x+w) x [y, y+h)` with a crisp 2-color Bayer 4x4 ordered-dither gradient.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_dither_gradient(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        from: [u8; 4],
+        to: [u8; 4],
+        direction: GradientDirection,
+        mirror_x: bool,
+    ) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let cx = x as f32 + (w as f32 - 1.0) * 0.5;
+        let cy = y as f32 + (h as f32 - 1.0) * 0.5;
+        let radius = ((w.min(h) as f32) * 0.5).max(1.0);
+        let max_dx = (w - 1).max(1) as f32;
+        let max_dy = (h - 1).max(1) as f32;
+
+        for py in y..y.saturating_add(h) {
+            for px in x..x.saturating_add(w) {
+                let t = match direction {
+                    GradientDirection::Vertical => (py - y) as f32 / max_dy,
+                    GradientDirection::Horizontal => (px - x) as f32 / max_dx,
+                    GradientDirection::Diagonal => {
+                        0.5 * ((px - x) as f32 / max_dx + (py - y) as f32 / max_dy)
+                    }
+                    GradientDirection::Radial => {
+                        let dx = px as f32 - cx;
+                        let dy = py as f32 - cy;
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        ((dist - 0.75).max(0.0) / (radius - 0.75).max(1.0)).clamp(0.0, 1.0)
+                    }
+                };
+                let threshold = f32::from(
+                    BAYER_4X4[py.rem_euclid(4) as usize][px.rem_euclid(4) as usize],
+                ) + 0.5;
+                let color = if t * 16.0 >= threshold { to } else { from };
+                self.set_pixel(px, py, color, mirror_x);
             }
         }
     }

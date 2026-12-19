@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CanvasStats, MaterialPattern, MaterialRamp, Palette, PaletteSpec, PaletteSwapSpec, PixError,
-    PixelCanvas, apply_palette_swap, palette::parse_hex_rgba, sample_material_pixel,
+    PixelCanvas, PixelFont, TextDraw, apply_palette_swap, draw_text, palette::parse_hex_rgba,
+    sample_material_pixel,
 };
 
 /// Color reference either by palette index or explicit hex string.
@@ -97,6 +98,22 @@ pub enum DrawOp {
         #[serde(default)]
         mirror_x: Option<bool>,
     },
+    Text {
+        x: i32,
+        y: i32,
+        text: String,
+        color: ColorRef,
+        #[serde(default)]
+        shadow: Option<ColorRef>,
+        #[serde(default)]
+        font: PixelFont,
+        #[serde(default = "default_text_scale")]
+        scale: u32,
+        #[serde(default = "default_text_spacing")]
+        spacing: u32,
+        #[serde(default)]
+        mirror_x: Option<bool>,
+    },
 }
 
 /// Optional directional shading, Bayer dithering, and inter-layer contact shadows.
@@ -161,7 +178,7 @@ pub fn compose_sprite(recipe: &SpriteRecipe) -> Result<ComposedSprite, PixError>
         if contact_shadows {
             let mut layer_buf = PixelCanvas::new(recipe.width, recipe.height)?;
             apply_op(&mut layer_buf, op, &palette, recipe.mirror_x)?;
-            let casts_shadow = !matches!(op, DrawOp::Points { .. });
+            let casts_shadow = !matches!(op, DrawOp::Points { .. } | DrawOp::Text { .. });
             canvas.composite_layer(&layer_buf, &palette, casts_shadow);
         } else {
             apply_op(&mut canvas, op, &palette, recipe.mirror_x)?;
@@ -336,8 +353,44 @@ fn apply_op(
                 }
             }
         }
+        DrawOp::Text {
+            x,
+            y,
+            text,
+            color,
+            shadow,
+            font,
+            scale,
+            spacing,
+            mirror_x,
+        } => {
+            let fg = color.resolve(palette)?;
+            let sh = shadow.as_ref().map(|c| c.resolve(palette)).transpose()?;
+            draw_text(
+                canvas,
+                &TextDraw {
+                    text,
+                    x: *x,
+                    y: *y,
+                    font: *font,
+                    color: fg,
+                    shadow: sh,
+                    scale: *scale,
+                    spacing: *spacing,
+                    mirror_x: mirror_x.unwrap_or(false),
+                },
+            )?;
+        }
     }
     Ok(())
+}
+
+fn default_text_scale() -> u32 {
+    1
+}
+
+fn default_text_spacing() -> u32 {
+    1
 }
 
 fn default_shade_strength() -> f32 {

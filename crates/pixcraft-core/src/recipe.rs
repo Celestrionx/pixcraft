@@ -2,8 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CanvasStats, Palette, PaletteSpec, PixError, PixelCanvas,
-    palette::parse_hex_rgba,
+    CanvasStats, Palette, PaletteSpec, PaletteSwapSpec, PixError, PixelCanvas,
+    apply_palette_swap, palette::parse_hex_rgba,
 };
 
 /// Color reference either by palette index or explicit hex string.
@@ -115,6 +115,8 @@ pub struct SpriteRecipe {
     pub shade: Option<ShadeSpec>,
     #[serde(default)]
     pub outline: Option<OutlineSpec>,
+    #[serde(default)]
+    pub palette_swap: Option<PaletteSwapSpec>,
     #[serde(default = "default_preview_scale")]
     pub preview_scale: u32,
 }
@@ -159,6 +161,10 @@ pub fn compose_sprite(recipe: &SpriteRecipe) -> Result<ComposedSprite, PixError>
         let raw = outline.color.resolve(&palette)?;
         let snapped = palette.nearest_rgb([raw[0], raw[1], raw[2]]);
         canvas.apply_outline([snapped[0], snapped[1], snapped[2], 255], outline.eight_way);
+    }
+
+    if let Some(swap) = &recipe.palette_swap {
+        apply_palette_swap(&mut canvas, swap)?;
     }
 
     let png_bytes = canvas.encode_png()?;
@@ -229,6 +235,7 @@ pub fn demo_sprite_recipe() -> SpriteRecipe {
             color: ColorRef::Index(0),
             eight_way: false,
         }),
+        palette_swap: None,
         preview_scale: 8,
     }
 }

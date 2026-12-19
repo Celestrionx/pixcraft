@@ -3,10 +3,10 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    DirectionMode, FxSpec, FxStyle, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe,
-    WangLayout, WangSpec, build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite,
-    demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
-    list_presets, render_turnaround,
+    DirectionMode, FxSpec, FxStyle, PaletteSwapSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
+    VoxelRecipe, WangLayout, WangSpec, build_fx_sheet, build_ui_panel, build_wang_tileset,
+    compose_sprite, demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe,
+    demo_wang_spec, list_presets, recolor_png_bytes, render_turnaround,
 };
 
 #[derive(Parser)]
@@ -136,6 +136,19 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         meta: Option<PathBuf>,
+    },
+    /// Deterministically recolor an existing PNG sprite or sheet via a PaletteSwapSpec JSON file.
+    Recolor {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        spec: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        scale: Option<u32>,
     },
     /// Print built-in palette presets as JSON.
     Palettes,
@@ -351,6 +364,33 @@ fn main() -> anyhow::Result<()> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "stats": fx_out.stats,
                     "meta": fx_out.meta,
+                }))?
+            );
+        }
+        Command::Recolor {
+            input,
+            spec,
+            out,
+            preview,
+            scale,
+        } => {
+            let png_bytes = fs::read(&input)
+                .with_context(|| format!("failed reading input PNG {}", input.display()))?;
+            let raw_spec = fs::read_to_string(&spec)
+                .with_context(|| format!("failed reading swap spec {}", spec.display()))?;
+            let parsed: PaletteSwapSpec =
+                serde_json::from_str(&raw_spec).context("failed parsing PaletteSwapSpec JSON")?;
+            let recolored = recolor_png_bytes(&png_bytes, &parsed, scale)?;
+            write_bytes(&out, &recolored.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &recolored.preview_png_bytes)?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": recolored.stats,
+                    "replaced_pixels": recolored.replaced_pixels,
+                    "swapped_colors": recolored.swapped_colors,
                 }))?
             );
         }

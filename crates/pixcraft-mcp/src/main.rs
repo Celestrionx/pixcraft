@@ -4,8 +4,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
     AtlasMeta, AtlasSpec, FxSheetMeta, FxSpec, NineSliceMeta, PaletteSwapSpec, PixelCanvas,
     SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe, WangAtlasMeta, WangSpec,
-    build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, list_presets,
-    pack_sprite_sheet, recolor_png_bytes, render_turnaround,
+    atlas_to_godot_tres, build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite,
+    fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
+    resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
+    wang_tileset_to_godot_tres,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -47,6 +49,10 @@ struct BuildWangParams {
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot-compatible tile metadata JSON")]
     meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 TileSet .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -59,6 +65,10 @@ struct RenderTurnaroundParams {
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot SpriteFrames/Atlas JSON metadata")]
     meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 SpriteFrames .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -71,6 +81,10 @@ struct BuildUiPanelParams {
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot 9-slice margin metadata JSON")]
     meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 StyleBoxTexture .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -83,6 +97,10 @@ struct BuildFxSheetParams {
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot SpriteFrames/FPS metadata JSON")]
     meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 SpriteFrames .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -109,6 +127,10 @@ struct PackSpriteSheetParams {
     preview_path: Option<String>,
     #[schemars(description = "Optional path to write Godot AtlasTexture frame metadata JSON")]
     meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 SpriteFrames .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,6 +147,7 @@ struct WangSummary {
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
+    tres_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -133,6 +156,8 @@ struct TurnaroundLayerSummary {
     stats: pixcraft_core::CanvasStats,
     output_path: Option<String>,
     preview_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tres_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,6 +167,7 @@ struct TurnaroundSummary {
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
+    tres_path: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     layers: Vec<TurnaroundLayerSummary>,
 }
@@ -153,6 +179,7 @@ struct UiPanelSummary {
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
+    tres_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -162,6 +189,7 @@ struct FxSheetSummary {
     output_path: Option<String>,
     preview_path: Option<String>,
     meta_path: Option<String>,
+    tres_path: Option<String>,
 }
 
 #[derive(Clone)]
@@ -297,9 +325,10 @@ impl PixcraftServer {
         let summary = WangSummary {
             stats: tileset.stats,
             meta: tileset.meta,
-            output_path: params.output_path,
+            output_path: params.output_path.clone(),
             preview_path: params.preview_path,
             meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
         };
         let summary_json = serde_json::to_string_pretty(&summary)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -308,6 +337,17 @@ impl PixcraftServer {
             let meta_json = serde_json::to_string_pretty(&summary.meta)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "tileset.png",
+            );
+            write_file_bytes(
+                tres_out,
+                wang_tileset_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
         }
 
         Ok(CallToolResult::success(vec![
@@ -355,20 +395,30 @@ impl PixcraftServer {
             if let Some(path) = &l_prev {
                 write_file_bytes(path, &layer.preview_png_bytes)?;
             }
+            let l_tres = params
+                .tres_path
+                .as_deref()
+                .map(|p| suffixed_path(p, &layer.layer));
+            if let Some(path) = &l_tres {
+                let l_res = resolve_res_path(None, l_out.as_deref(), "layer.png");
+                write_file_bytes(path, turnaround_to_godot_tres(&sheet.meta, &l_res).as_bytes())?;
+            }
             layer_summaries.push(TurnaroundLayerSummary {
                 layer: layer.layer.clone(),
                 stats: layer.stats.clone(),
                 output_path: l_out,
                 preview_path: l_prev,
+                tres_path: l_tres,
             });
         }
 
         let summary = TurnaroundSummary {
             stats: sheet.stats,
             meta: sheet.meta,
-            output_path: params.output_path,
+            output_path: params.output_path.clone(),
             preview_path: params.preview_path,
             meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
             layers: layer_summaries,
         };
         let summary_json = serde_json::to_string_pretty(&summary)
@@ -378,6 +428,17 @@ impl PixcraftServer {
             let meta_json = serde_json::to_string_pretty(&summary.meta)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "sheet.png",
+            );
+            write_file_bytes(
+                tres_out,
+                turnaround_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
         }
 
         Ok(CallToolResult::success(vec![
@@ -412,9 +473,10 @@ impl PixcraftServer {
         let summary = UiPanelSummary {
             stats: panel.stats,
             meta: panel.meta,
-            output_path: params.output_path,
+            output_path: params.output_path.clone(),
             preview_path: params.preview_path,
             meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
         };
         let summary_json = serde_json::to_string_pretty(&summary)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -423,6 +485,17 @@ impl PixcraftServer {
             let meta_json = serde_json::to_string_pretty(&summary.meta)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "ui_panel.png",
+            );
+            write_file_bytes(
+                tres_out,
+                ui_panel_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
         }
 
         Ok(CallToolResult::success(vec![
@@ -457,9 +530,10 @@ impl PixcraftServer {
         let summary = FxSheetSummary {
             stats: fx_out.stats,
             meta: fx_out.meta,
-            output_path: params.output_path,
+            output_path: params.output_path.clone(),
             preview_path: params.preview_path,
             meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
         };
         let summary_json = serde_json::to_string_pretty(&summary)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -468,6 +542,17 @@ impl PixcraftServer {
             let meta_json = serde_json::to_string_pretty(&summary.meta)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "fx_sheet.png",
+            );
+            write_file_bytes(
+                tres_out,
+                fx_sheet_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
         }
 
         Ok(CallToolResult::success(vec![
@@ -564,14 +649,16 @@ impl PixcraftServer {
             output_path: Option<String>,
             preview_path: Option<String>,
             meta_path: Option<String>,
+            tres_path: Option<String>,
         }
 
         let summary = AtlasSummary {
             stats: packed.stats,
             meta: packed.meta,
-            output_path: params.output_path,
+            output_path: params.output_path.clone(),
             preview_path: params.preview_path,
             meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
         };
         let summary_json = serde_json::to_string_pretty(&summary)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -580,6 +667,17 @@ impl PixcraftServer {
             let meta_json = serde_json::to_string_pretty(&summary.meta)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "atlas.png",
+            );
+            write_file_bytes(
+                tres_out,
+                atlas_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
         }
 
         Ok(CallToolResult::success(vec![

@@ -4,10 +4,12 @@ use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
     AtlasSpec, DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteRecipe,
-    UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec, build_fx_sheet,
-    build_ui_panel, build_wang_tileset, compose_sprite, demo_atlas_spec, demo_fx_spec,
-    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
-    pack_sprite_sheet, recolor_png_bytes, render_turnaround,
+    UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec, atlas_to_godot_tres,
+    build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, demo_atlas_spec,
+    demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
+    fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
+    resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
+    wang_tileset_to_godot_tres,
 };
 
 #[derive(Parser)]
@@ -107,6 +109,10 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
     },
     /// Render a 4- or 8-direction animated voxel turnaround sprite sheet.
     Turnaround {
@@ -120,6 +126,10 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
     },
     /// Build a 9-slice pixel-art UI panel, button, slot, or gauge frame + Godot margins.
     UiPanel {
@@ -135,6 +145,10 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
     },
     /// Generate a procedural 2D multi-frame pixel-art VFX sprite strip + Godot metadata.
     Fx {
@@ -150,6 +164,10 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
     },
     /// Deterministically recolor an existing PNG sprite or sheet via a PaletteSwapSpec JSON file.
     Recolor {
@@ -180,6 +198,10 @@ enum Command {
         preview: Option<PathBuf>,
         #[arg(long)]
         meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
     },
     /// Print built-in palette presets as JSON.
     Palettes,
@@ -211,6 +233,8 @@ fn main() -> anyhow::Result<()> {
             out,
             preview,
             meta,
+            tres,
+            res_path,
         } => {
             let mut wang_spec: WangSpec = match spec {
                 Some(path) => {
@@ -249,6 +273,10 @@ fn main() -> anyhow::Result<()> {
             if let Some(meta_path) = meta {
                 write_bytes(&meta_path, meta_json.as_bytes())?;
             }
+            if let Some(tres_path) = tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "tileset.png");
+                write_bytes(&tres_path, wang_tileset_to_godot_tres(&tileset.meta, &res).as_bytes())?;
+            }
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
@@ -265,6 +293,8 @@ fn main() -> anyhow::Result<()> {
             out,
             preview,
             meta,
+            tres,
+            res_path,
         } => {
             let mut voxel_recipe: VoxelRecipe = match spec {
                 Some(path) => {
@@ -285,12 +315,21 @@ fn main() -> anyhow::Result<()> {
             if let Some(preview_path) = &preview {
                 write_bytes(preview_path, &sheet.preview_png_bytes)?;
             }
+            if let Some(tres_path) = &tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "sheet.png");
+                write_bytes(tres_path, turnaround_to_godot_tres(&sheet.meta, &res).as_bytes())?;
+            }
             for layer in &sheet.layers {
                 let l_out = suffixed_png_path(&out, &layer.layer);
                 write_bytes(&l_out, &layer.png_bytes)?;
                 if let Some(preview_path) = &preview {
                     let l_prev = suffixed_png_path(preview_path, &layer.layer);
                     write_bytes(&l_prev, &layer.preview_png_bytes)?;
+                }
+                if let Some(tres_path) = &tres {
+                    let l_tres = suffixed_png_path(tres_path, &layer.layer);
+                    let l_res = resolve_res_path(None, l_out.to_str(), "layer.png");
+                    write_bytes(&l_tres, turnaround_to_godot_tres(&sheet.meta, &l_res).as_bytes())?;
                 }
             }
             let meta_json = serde_json::to_string_pretty(&sheet.meta)?;
@@ -315,6 +354,8 @@ fn main() -> anyhow::Result<()> {
             out,
             preview,
             meta,
+            tres,
+            res_path,
         } => {
             let mut ui_spec: UiPanelSpec = match spec {
                 Some(path) => {
@@ -352,6 +393,10 @@ fn main() -> anyhow::Result<()> {
             if let Some(meta_path) = meta {
                 write_bytes(&meta_path, meta_json.as_bytes())?;
             }
+            if let Some(tres_path) = tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "ui_panel.png");
+                write_bytes(&tres_path, ui_panel_to_godot_tres(&panel.meta, &res).as_bytes())?;
+            }
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
@@ -367,6 +412,8 @@ fn main() -> anyhow::Result<()> {
             out,
             preview,
             meta,
+            tres,
+            res_path,
         } => {
             let mut fx_spec: FxSpec = match spec {
                 Some(path) => {
@@ -401,6 +448,10 @@ fn main() -> anyhow::Result<()> {
             let meta_json = serde_json::to_string_pretty(&fx_out.meta)?;
             if let Some(meta_path) = meta {
                 write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            if let Some(tres_path) = tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "fx_sheet.png");
+                write_bytes(&tres_path, fx_sheet_to_godot_tres(&fx_out.meta, &res).as_bytes())?;
             }
             println!(
                 "{}",
@@ -445,6 +496,8 @@ fn main() -> anyhow::Result<()> {
             out,
             preview,
             meta,
+            tres,
+            res_path,
         } => {
             let mut atlas_spec: AtlasSpec = match spec {
                 Some(path) => {
@@ -471,6 +524,10 @@ fn main() -> anyhow::Result<()> {
             let meta_json = serde_json::to_string_pretty(&packed.meta)?;
             if let Some(meta_path) = meta {
                 write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            if let Some(tres_path) = tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "atlas.png");
+                write_bytes(&tres_path, atlas_to_godot_tres(&packed.meta, &res).as_bytes())?;
             }
             println!(
                 "{}",

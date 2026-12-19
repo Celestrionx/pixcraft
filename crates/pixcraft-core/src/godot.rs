@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use crate::{AtlasMeta, FxSheetMeta, NineSliceMeta, SpriteSheetMeta, WangAtlasMeta, WangLayout};
+use crate::{
+    AtlasMeta, FxSheetMeta, NineSliceMeta, SpriteAnimMeta, SpriteSheetMeta, WangAtlasMeta,
+    WangLayout,
+};
 
 struct FrameRect {
     x: u32,
@@ -139,21 +142,42 @@ pub fn wang_tileset_to_godot_tres(meta: &WangAtlasMeta, texture_res_path: &str) 
 
 /// Exports an `FxSheetMeta` VFX strip as a Godot 4 `SpriteFrames` `.tres` resource.
 pub fn fx_sheet_to_godot_tres(meta: &FxSheetMeta, texture_res_path: &str) -> String {
-    let rects: Vec<FrameRect> = meta
+    let rects = meta
         .frames
         .iter()
-        .map(|f| FrameRect {
-            x: f.x,
-            y: f.y,
-            width: f.width,
-            height: f.height,
+        .map(|f| (f.x, f.y, f.width, f.height));
+    strip_frames_to_tres(texture_res_path, "fx", meta.fps, meta.looping, rects)
+}
+
+/// Exports a `SpriteAnimMeta` 2D animation strip as a Godot 4 `SpriteFrames` `.tres` resource.
+pub fn anim2d_to_godot_tres(meta: &SpriteAnimMeta, texture_res_path: &str) -> String {
+    let rects = meta
+        .frames
+        .iter()
+        .map(|f| (f.x, f.y, f.width, f.height));
+    strip_frames_to_tres(texture_res_path, &meta.name, meta.fps, meta.looping, rects)
+}
+
+fn strip_frames_to_tres(
+    texture_res_path: &str,
+    clip_name: &str,
+    fps: f32,
+    looping: bool,
+    coords: impl Iterator<Item = (u32, u32, u32, u32)>,
+) -> String {
+    let rects: Vec<FrameRect> = coords
+        .map(|(x, y, width, height)| FrameRect {
+            x,
+            y,
+            width,
+            height,
             margin: None,
         })
         .collect();
     let clips = vec![AnimClip {
-        name: "fx".into(),
-        fps: meta.fps.max(0.1),
-        looping: meta.looping,
+        name: clip_name.into(),
+        fps: fps.max(0.1),
+        looping,
         frame_indices: (0..rects.len()).collect(),
     }];
     render_sprite_frames_tres(texture_res_path, &rects, &clips)

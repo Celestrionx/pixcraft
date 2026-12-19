@@ -1,5 +1,6 @@
 //! `pixcraft-core`: Pure CPU deterministic pixel-art synthesis engine.
 
+pub mod anim2d;
 pub mod atlas;
 pub mod canvas;
 pub mod error;
@@ -14,6 +15,10 @@ pub mod ui;
 pub mod voxel;
 pub mod wang;
 
+pub use anim2d::{
+    SpriteAnimFrameMeta, SpriteAnimMeta, SpriteAnimOutput, SpriteAnimSpec, SpriteMotion,
+    animate_sprite, demo_sprite_anim_spec,
+};
 pub use atlas::{
     AtlasEntry, AtlasFrameMeta, AtlasMeta, AtlasSpec, PackedAtlas, demo_atlas_spec,
     pack_sprite_sheet,
@@ -23,8 +28,8 @@ pub use error::PixError;
 pub use font::{PixelFont, TextDraw, draw_text, glyph_dimensions, measure_text};
 pub use fx::{FxFrameMeta, FxOutput, FxSheetMeta, FxSpec, FxStyle, build_fx_sheet, demo_fx_spec};
 pub use godot::{
-    atlas_to_godot_tres, fx_sheet_to_godot_tres, resolve_res_path, turnaround_to_godot_tres,
-    ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
+    anim2d_to_godot_tres, atlas_to_godot_tres, fx_sheet_to_godot_tres, resolve_res_path,
+    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 pub use materials::{MaterialPattern, MaterialRamp, sample_material_pixel};
 pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};

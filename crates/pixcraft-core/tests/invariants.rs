@@ -5,9 +5,9 @@ use pixcraft_core::{
     Easing, FxStyle, MaterialPattern, MaterialRamp, OutlineSpec, Palette, PaletteSpec,
     PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas, ShadeSpec,
     SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet, build_ui_panel,
-    build_wang_tileset, canonical_masks, compose_sprite, demo_fx_spec, demo_sprite_recipe,
-    demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets, recolor_png_bytes,
-    render_turnaround, sample_material_pixel,
+    build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec, demo_fx_spec,
+    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
+    pack_sprite_sheet, recolor_png_bytes, render_turnaround, sample_material_pixel,
 };
 
 #[test]
@@ -742,4 +742,63 @@ fn procedural_materials_are_periodic_palette_pure_and_render_in_wang_and_recipes
     let door = compose_sprite(&door_recipe).expect("material rect sprite composes");
     assert!(door.stats.palette_colors_used.len() >= 3);
     assert_eq!(door.canvas.get_pixel(2, 1), Some([0x14, 0x0c, 0x1c, 0xff]));
+}
+
+#[test]
+fn sprite_atlas_packer_packs_grid_trims_and_rejects_invalid_specs() {
+    // 1. Default 2x2 demo atlas with 1px padding on 16x16 icons -> 33x33 sheet
+    let demo = demo_atlas_spec();
+    let packed = pack_sprite_sheet(&demo).expect("demo atlas packs");
+    assert_eq!(packed.canvas.width(), 33);
+    assert_eq!(packed.canvas.height(), 33);
+    assert_eq!(packed.meta.frame_count, 4);
+    assert_eq!(packed.meta.frames[0].name, "potion");
+    assert_eq!((packed.meta.frames[1].x, packed.meta.frames[1].y), (17, 0));
+    assert_eq!((packed.meta.frames[2].x, packed.meta.frames[2].y), (0, 17));
+    assert_eq!((packed.meta.frames[3].x, packed.meta.frames[3].y), (17, 17));
+
+    // Padding row/col at index 16 stays fully transparent
+    for i in 0..33 {
+        assert_eq!(packed.canvas.get_pixel(16, i), Some([0, 0, 0, 0]));
+        assert_eq!(packed.canvas.get_pixel(i, 16), Some([0, 0, 0, 0]));
+    }
+
+    // Palette purity & hard alpha across packed sheet
+    let palette = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
+    let allowed: HashSet<[u8; 3]> = palette.colors().iter().copied().collect();
+    for px in packed.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    // 2. trim_to_content shrinks frame boxes accurately while preserving pixel identity
+    let mut trimmed_spec = demo.clone();
+    trimmed_spec.trim_to_content = true;
+    trimmed_spec.padding = 0;
+    let trimmed = pack_sprite_sheet(&trimmed_spec).expect("trimmed atlas packs");
+    assert!(trimmed.canvas.width() < 32 && trimmed.canvas.height() < 32);
+    let potion_orig = compose_sprite(&demo.entries[0].recipe).unwrap();
+    let f0 = &trimmed.meta.frames[0];
+    assert!(f0.offset_x > 0 && f0.offset_y > 0);
+    for py in 0..f0.height {
+        for px in 0..f0.width {
+            assert_eq!(
+                trimmed.canvas.get_pixel((f0.x + px) as i32, (f0.y + py) as i32),
+                potion_orig
+                    .canvas
+                    .get_pixel((f0.offset_x + px) as i32, (f0.offset_y + py) as i32)
+            );
+        }
+    }
+
+    // 3. Rejects empty entries and duplicate frame names
+    let mut empty = demo.clone();
+    empty.entries.clear();
+    assert!(matches!(pack_sprite_sheet(&empty), Err(PixError::InvalidRecipe(_))));
+
+    let mut dup = demo;
+    dup.entries[1].name = "potion".into();
+    assert!(matches!(pack_sprite_sheet(&dup), Err(PixError::InvalidRecipe(_))));
 }

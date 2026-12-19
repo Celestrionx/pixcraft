@@ -3,6 +3,7 @@
 pub mod atlas;
 pub mod canvas;
 pub mod error;
+pub mod font;
 pub mod fx;
 pub mod materials;
 pub mod palette;
@@ -18,6 +19,7 @@ pub use atlas::{
 };
 pub use canvas::{CanvasStats, PixelCanvas};
 pub use error::PixError;
+pub use font::{PixelFont, TextDraw, draw_text, glyph_dimensions, measure_text};
 pub use fx::{FxFrameMeta, FxOutput, FxSheetMeta, FxSpec, FxStyle, build_fx_sheet, demo_fx_spec};
 pub use materials::{MaterialPattern, MaterialRamp, sample_material_pixel};
 pub use palette::{Palette, PaletteInfo, PaletteSpec, list_presets};

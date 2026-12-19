@@ -3,11 +3,12 @@ use std::collections::{BTreeMap, HashSet};
 use pixcraft_core::{
     AnimFrame, BIT_E, BIT_N, BIT_S, BIT_W, ClipSpec, ColorRef, CornerMotif, DirectionMode, DrawOp,
     Easing, FxStyle, MaterialPattern, MaterialRamp, OutlineSpec, Palette, PaletteSpec,
-    PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas, ShadeSpec,
-    SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet, build_ui_panel,
-    build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec, demo_fx_spec,
-    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, list_presets,
-    pack_sprite_sheet, recolor_png_bytes, render_turnaround, sample_material_pixel,
+    PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError, PixelCanvas, PixelFont,
+    ShadeSpec, SpriteRecipe, UiPanelSpec, UiState, UiStyle, WangLayout, build_fx_sheet,
+    build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec,
+    demo_fx_spec, demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
+    list_presets, measure_text, pack_sprite_sheet, recolor_png_bytes, render_turnaround,
+    sample_material_pixel,
 };
 
 #[test]
@@ -801,4 +802,96 @@ fn sprite_atlas_packer_packs_grid_trims_and_rejects_invalid_specs() {
     let mut dup = demo;
     dup.entries[1].name = "potion".into();
     assert!(matches!(pack_sprite_sheet(&dup), Err(PixError::InvalidRecipe(_))));
+}
+
+#[test]
+fn bitmap_font_renders_crisp_unmirrored_glyphs_and_drop_shadows() {
+    assert_eq!(measure_text("HP", PixelFont::Compact3x5, 1, 1).unwrap(), (7, 5));
+    assert_eq!(measure_text("E\nQ", PixelFont::Compact3x5, 1, 1).unwrap(), (3, 11));
+    assert_eq!(measure_text("+1", PixelFont::Standard5x7, 2, 1).unwrap(), (22, 14));
+
+    assert!(matches!(
+        measure_text("", PixelFont::Compact3x5, 1, 1),
+        Err(PixError::InvalidRecipe(_))
+    ));
+    assert!(matches!(
+        measure_text("A", PixelFont::Compact3x5, 5, 1),
+        Err(PixError::InvalidRecipe(_))
+    ));
+    assert!(matches!(
+        measure_text("A", PixelFont::Compact3x5, 1, 9),
+        Err(PixError::InvalidRecipe(_))
+    ));
+
+    // Even when recipe.mirror_x = true, DrawOp::Text defaults to un-mirrored so 'L' is legible
+    let keycap = SpriteRecipe {
+        width: 12,
+        height: 12,
+        palette: PaletteSpec::Preset("db16".into()),
+        mirror_x: true,
+        layers: vec![
+            DrawOp::Rect {
+                x: 1,
+                y: 1,
+                w: 5,
+                h: 10,
+                color: ColorRef::Index(3), // #4e4a4e slate keycap
+                mirror_x: None,
+            },
+            DrawOp::Text {
+                x: 2,
+                y: 3,
+                text: "L".into(),
+                color: ColorRef::Index(15), // #deeed6 cream glyph
+                shadow: Some(ColorRef::Index(0)), // #140c1c shadow
+                font: PixelFont::Compact3x5,
+                scale: 1,
+                spacing: 1,
+                mirror_x: None,
+            },
+        ],
+        shade: None,
+        outline: None,
+        palette_swap: None,
+        preview_scale: 8,
+    };
+    let out = compose_sprite(&keycap).expect("keycap text sprite composes");
+    // 'L' stem is at x=2 (y=3..7), bottom bar at x=2..4, y=7; mirrored x=9 must stay slate (#4e4a4e)
+    assert_eq!(out.canvas.get_pixel(2, 3), Some([0xde, 0xee, 0xd6, 0xff]));
+    assert_eq!(out.canvas.get_pixel(4, 7), Some([0xde, 0xee, 0xd6, 0xff]));
+    assert_eq!(out.canvas.get_pixel(9, 3), Some([0x4e, 0x4a, 0x4e, 0xff]));
+    // Drop shadow for bottom bar sits at y=8, x=3..5
+    assert_eq!(out.canvas.get_pixel(5, 8), Some([0x14, 0x0c, 0x1c, 0xff]));
+
+    // Standard5x7 also stays strictly in palette with hard alpha
+    let card = SpriteRecipe {
+        width: 24,
+        height: 16,
+        palette: PaletteSpec::Preset("pico8".into()),
+        mirror_x: false,
+        layers: vec![DrawOp::Text {
+            x: 2,
+            y: 4,
+            text: "A+1".into(),
+            color: ColorRef::Index(10),
+            shadow: Some(ColorRef::Index(1)),
+            font: PixelFont::Standard5x7,
+            scale: 1,
+            spacing: 1,
+            mirror_x: None,
+        }],
+        shade: None,
+        outline: None,
+        palette_swap: None,
+        preview_scale: 4,
+    };
+    let card_out = compose_sprite(&card).expect("5x7 card composes");
+    let pico = Palette::resolve(&PaletteSpec::Preset("pico8".into())).unwrap();
+    let allowed: HashSet<[u8; 3]> = pico.colors().iter().copied().collect();
+    for px in card_out.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
 }

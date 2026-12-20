@@ -14,6 +14,8 @@ pub enum DirectionMode {
     FourDir,
     /// 8 views: south, south_east, east, north_east, north, north_west, west, south_west.
     EightDir,
+    /// 4 dimetric/isometric diagonal corner views: south_east, north_east, north_west, south_west.
+    IsometricFour,
 }
 
 /// Oriented 3D box part in pixel-unit model space (`+X` viewer right, `+Y` up, `+Z` toward front).
@@ -239,13 +241,21 @@ pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixErr
     };
     let mut meta_frames = Vec::with_capacity((cols * rows) as usize);
 
+    let effective_pitch = if matches!(recipe.directions, DirectionMode::IsometricFour)
+        && (recipe.pitch_deg - 20.0).abs() < 0.01
+    {
+        26.565
+    } else {
+        recipe.pitch_deg
+    };
+
     for (row, &(dir_name, yaw_deg)) in dirs.iter().enumerate() {
         for (col, anim) in frames.iter().enumerate() {
             let rendered = render_single_frame(
                 recipe.frame_width,
                 recipe.frame_height,
                 yaw_deg,
-                recipe.pitch_deg,
+                effective_pitch,
                 &resolved_parts,
                 anim,
                 &palette,
@@ -727,6 +737,12 @@ fn direction_angles(mode: DirectionMode) -> &'static [(&'static str, f32)] {
             ("north", 180.0),
             ("north_west", 225.0),
             ("west", 270.0),
+            ("south_west", 315.0),
+        ],
+        DirectionMode::IsometricFour => &[
+            ("south_east", 45.0),
+            ("north_east", 135.0),
+            ("north_west", 225.0),
             ("south_west", 315.0),
         ],
     }

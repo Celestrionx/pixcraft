@@ -2,13 +2,13 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pixcraft_core::{
-    AtlasMeta, AtlasSpec, FxSheetMeta, FxSpec, NineSliceMeta, PaletteSwapSpec, PixelCanvas,
-    SpriteAnimMeta, SpriteAnimSpec, SpriteRecipe, SpriteSheetMeta, UiPanelSpec, VoxelRecipe,
-    WangAtlasMeta, WangSpec, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres,
-    build_fx_sheet, build_ui_panel, build_wang_tileset, compose_sprite, fx_sheet_to_godot_tres,
-    list_presets, pack_sprite_sheet, parse_palette_text, recolor_png_bytes, render_turnaround,
-    resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
-    wang_tileset_to_godot_tres,
+    AtlasMeta, AtlasSpec, FxSheetMeta, FxSpec, IsoTileMeta, IsoTileSpec, NineSliceMeta,
+    PaletteSwapSpec, PixelCanvas, SpriteAnimMeta, SpriteAnimSpec, SpriteRecipe, SpriteSheetMeta,
+    UiPanelSpec, VoxelRecipe, WangAtlasMeta, WangSpec, anim2d_to_godot_tres, animate_sprite,
+    atlas_to_godot_tres, build_fx_sheet, build_iso_tile, build_ui_panel, build_wang_tileset,
+    compose_sprite, fx_sheet_to_godot_tres, iso_tile_to_godot_tres, list_presets,
+    pack_sprite_sheet, parse_palette_text, recolor_png_bytes, render_turnaround, resolve_res_path,
+    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
@@ -153,6 +153,22 @@ struct AnimateSpriteParams {
     #[schemars(description = "Optional path to write SpriteFrames JSON metadata")]
     meta_path: Option<String>,
     #[schemars(description = "Optional path to write Godot 4 SpriteFrames .tres resource")]
+    tres_path: Option<String>,
+    #[schemars(description = "Optional res:// texture path embedded in .tres")]
+    texture_res_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct BuildIsoTileParams {
+    #[schemars(description = "2:1 dimetric/isometric tile or extruded cliff block spec")]
+    spec: IsoTileSpec,
+    #[schemars(description = "Optional path to write the 1x PNG output")]
+    output_path: Option<String>,
+    #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
+    preview_path: Option<String>,
+    #[schemars(description = "Optional path to write isometric tile metadata JSON")]
+    meta_path: Option<String>,
+    #[schemars(description = "Optional path to write Godot 4 isometric TileSet .tres resource")]
     tres_path: Option<String>,
     #[schemars(description = "Optional res:// texture path embedded in .tres")]
     texture_res_path: Option<String>,
@@ -814,6 +830,73 @@ impl PixcraftServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
     }
+
+    /// Synthesizes a 2:1 pixel-locked isometric terrain diamond or extruded block + Godot TileSet.
+    #[tool(
+        name = "build_iso_tile",
+        description = "Generate a 2:1 dimetric/isometric terrain diamond or extruded cliff block PNG with procedural material textures, Godot isometric TileSet .tres, and grid preview"
+    )]
+    async fn build_iso_tile_tool(
+        &self,
+        Parameters(params): Parameters<BuildIsoTileParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let iso = match build_iso_tile(&params.spec) {
+            Ok(res) => res,
+            Err(err) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+            }
+        };
+
+        if let Some(out) = &params.output_path {
+            write_file_bytes(out, &iso.png_bytes)?;
+        }
+        if let Some(prev) = &params.preview_path {
+            write_file_bytes(prev, &iso.preview_png_bytes)?;
+        }
+
+        #[derive(Serialize)]
+        struct IsoSummary {
+            stats: pixcraft_core::CanvasStats,
+            meta: IsoTileMeta,
+            output_path: Option<String>,
+            preview_path: Option<String>,
+            meta_path: Option<String>,
+            tres_path: Option<String>,
+        }
+
+        let summary = IsoSummary {
+            stats: iso.stats,
+            meta: iso.meta,
+            output_path: params.output_path.clone(),
+            preview_path: params.preview_path,
+            meta_path: params.meta_path.clone(),
+            tres_path: params.tres_path.clone(),
+        };
+        let summary_json = serde_json::to_string_pretty(&summary)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        if let Some(meta_out) = &params.meta_path {
+            let meta_json = serde_json::to_string_pretty(&summary.meta)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            write_file_bytes(meta_out, meta_json.as_bytes())?;
+        }
+        if let Some(tres_out) = &params.tres_path {
+            let res = resolve_res_path(
+                params.texture_res_path.as_deref(),
+                params.output_path.as_deref(),
+                "iso_tile.png",
+            );
+            write_file_bytes(
+                tres_out,
+                iso_tile_to_godot_tres(&summary.meta, &res).as_bytes(),
+            )?;
+        }
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::text(summary_json),
+            ContentBlock::image(preview_png_b64(&iso.preview_png_bytes), "image/png"),
+        ]))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -822,7 +905,7 @@ impl ServerHandler for PixcraftServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("pixcraft-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Deterministic pixel-art synthesis engine. Use list_palettes, import_palette, compose_sprite, animate_sprite, build_wang_tileset, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
+                "Deterministic pixel-art synthesis engine. Use list_palettes, import_palette, compose_sprite, animate_sprite, build_wang_tileset, build_iso_tile, render_turnaround, build_ui_panel, build_fx_sheet, recolor_sprite, pack_sprite_sheet, and preview_png.",
             )
     }
 }
@@ -883,6 +966,7 @@ mod tests {
         assert!(tool_names.contains(&"import_palette".to_string()));
         assert!(tool_names.contains(&"compose_sprite".to_string()));
         assert!(tool_names.contains(&"build_wang_tileset".to_string()));
+        assert!(tool_names.contains(&"build_iso_tile".to_string()));
         assert!(tool_names.contains(&"render_turnaround".to_string()));
         assert!(tool_names.contains(&"build_ui_panel".to_string()));
         assert!(tool_names.contains(&"build_fx_sheet".to_string()));

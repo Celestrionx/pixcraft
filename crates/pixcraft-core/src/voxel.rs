@@ -183,7 +183,9 @@ pub struct TurnaroundSheet {
 /// Renders a 4- or 8-direction animated turnaround sprite sheet via CPU OBB raycasting.
 pub fn render_turnaround(recipe: &VoxelRecipe) -> Result<TurnaroundSheet, PixError> {
     if recipe.parts.is_empty() {
-        return Err(PixError::InvalidRecipe("voxel parts cannot be empty".into()));
+        return Err(PixError::InvalidRecipe(
+            "voxel parts cannot be empty".into(),
+        ));
     }
     if recipe.frame_width < 8
         || recipe.frame_width > 64
@@ -634,9 +636,14 @@ fn render_single_frame(
         if !layer_canvases.is_empty() {
             let offsets: &[(i32, i32)] = if eight_way {
                 &[
-                    (-1, -1), (0, -1), (1, -1),
-                    (-1, 0),           (1, 0),
-                    (-1, 1),  (0, 1),  (1, 1),
+                    (-1, -1),
+                    (0, -1),
+                    (1, -1),
+                    (-1, 0),
+                    (1, 0),
+                    (-1, 1),
+                    (0, 1),
+                    (1, 1),
                 ]
             } else {
                 &[(0, -1), (-1, 0), (1, 0), (0, 1)]
@@ -876,7 +883,9 @@ fn interpolate_frame(a: &AnimFrame, b: &AnimFrame, t: f32, name: String) -> Anim
     AnimFrame { name, transforms }
 }
 
-fn expand_clips_and_frames(recipe: &VoxelRecipe) -> Result<(Vec<AnimFrame>, Vec<ClipMeta>), PixError> {
+fn expand_clips_and_frames(
+    recipe: &VoxelRecipe,
+) -> Result<(Vec<AnimFrame>, Vec<ClipMeta>), PixError> {
     if recipe.clips.is_empty() {
         let frames = if recipe.frames.is_empty() {
             vec![AnimFrame {

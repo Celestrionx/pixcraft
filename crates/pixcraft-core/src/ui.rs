@@ -211,7 +211,9 @@ pub fn build_ui_panel(spec: &UiPanelSpec) -> Result<UiPanelOutput, PixError> {
             } else if edge_dist == b - 1 {
                 // Innermost lip bordering content area.
                 match spec.style {
-                    UiStyle::ObsidianGold | UiStyle::CrimsonBoss | UiStyle::ParchmentMap => eff_trim,
+                    UiStyle::ObsidianGold | UiStyle::CrimsonBoss | UiStyle::ParchmentMap => {
+                        eff_trim
+                    }
                     UiStyle::GaugeFrame => {
                         if d_top == b - 1 || d_left == b - 1 {
                             eff_lo
@@ -254,9 +256,7 @@ pub fn build_ui_panel(spec: &UiPanelSpec) -> Result<UiPanelOutput, PixError> {
 
     // 3. Re-assert inner drop shadow for recessed wells and pressed buttons.
     if matches!(spec.style, UiStyle::RecessedSlot) || spec.state == UiState::Pressed {
-        let shadow = fill_rgb
-            .map(|c| palette.shade_rgb(c, -1))
-            .unwrap_or(eff_lo);
+        let shadow = fill_rgb.map(|c| palette.shade_rgb(c, -1)).unwrap_or(eff_lo);
         for px in b..(w - b) {
             canvas.set_pixel(px, b, rgba(shadow), false);
         }
@@ -418,8 +418,7 @@ fn rgba(rgb: [u8; 3]) -> [u8; 4] {
 }
 
 fn hash2d(x: i32, y: i32, seed: u32) -> u32 {
-    let mut h = (x as u32)
-        .wrapping_mul(374_761_393)
+    let mut h = (x as u32).wrapping_mul(374_761_393)
         ^ (y as u32).wrapping_mul(668_265_263)
         ^ seed.wrapping_mul(1_442_695_041);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);

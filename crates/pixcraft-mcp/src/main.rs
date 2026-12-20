@@ -108,13 +108,17 @@ struct BuildFxSheetParams {
 struct RecolorSpriteParams {
     #[schemars(description = "Path to an existing PNG sprite or packed sheet (<= 1024x1024)")]
     input_path: String,
-    #[schemars(description = "Deterministic palette-swap or target-palette quantization specification")]
+    #[schemars(
+        description = "Deterministic palette-swap or target-palette quantization specification"
+    )]
     spec: PaletteSwapSpec,
     #[schemars(description = "Optional path to write the 1x recolored PNG output")]
     output_path: Option<String>,
     #[schemars(description = "Optional path to write the nearest-neighbor grid preview PNG")]
     preview_path: Option<String>,
-    #[schemars(description = "Nearest-neighbor zoom factor (1..=16; defaults to 8 for <=128px, 4 otherwise)")]
+    #[schemars(
+        description = "Nearest-neighbor zoom factor (1..=16; defaults to 8 for <=128px, 4 otherwise)"
+    )]
     preview_scale: Option<u32>,
 }
 
@@ -138,7 +142,9 @@ struct PackSpriteSheetParams {
 struct ImportPaletteParams {
     #[schemars(description = "Optional path to a GIMP .gpl, Lospec .hex, or JASC .pal file")]
     path: Option<String>,
-    #[schemars(description = "Optional inline .gpl, .hex, or .pal palette text (ignored if path is set)")]
+    #[schemars(
+        description = "Optional inline .gpl, .hex, or .pal palette text (ignored if path is set)"
+    )]
     content: Option<String>,
 }
 
@@ -269,7 +275,9 @@ impl PixcraftServer {
         let composed = match compose_sprite(&params.recipe) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -317,7 +325,9 @@ impl PixcraftServer {
         let canvas = match PixelCanvas::from_png_bytes(&bytes) {
             Ok(c) => c,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -326,7 +336,9 @@ impl PixcraftServer {
         let preview = match canvas.upscale_nearest_with_grid(scale, draw_grid) {
             Ok(p) => p,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
         let preview_png = preview
@@ -352,7 +364,9 @@ impl PixcraftServer {
         let tileset = match build_wang_tileset(&params.spec) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -409,7 +423,9 @@ impl PixcraftServer {
         let sheet = match render_turnaround(&params.recipe) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -442,7 +458,10 @@ impl PixcraftServer {
                 .map(|p| suffixed_path(p, &layer.layer));
             if let Some(path) = &l_tres {
                 let l_res = resolve_res_path(None, l_out.as_deref(), "layer.png");
-                write_file_bytes(path, turnaround_to_godot_tres(&sheet.meta, &l_res).as_bytes())?;
+                write_file_bytes(
+                    path,
+                    turnaround_to_godot_tres(&sheet.meta, &l_res).as_bytes(),
+                )?;
             }
             layer_summaries.push(TurnaroundLayerSummary {
                 layer: layer.layer.clone(),
@@ -500,7 +519,9 @@ impl PixcraftServer {
         let panel = match build_ui_panel(&params.spec) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -557,7 +578,9 @@ impl PixcraftServer {
         let fx_out = match build_fx_sheet(&params.spec) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -624,7 +647,9 @@ impl PixcraftServer {
         let recolored = match recolor_png_bytes(&input_bytes, &params.spec, params.preview_scale) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -672,7 +697,9 @@ impl PixcraftServer {
         let packed = match pack_sprite_sheet(&params.spec) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -739,7 +766,9 @@ impl PixcraftServer {
         let anim = match animate_sprite(&params.spec) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -823,7 +852,9 @@ impl PixcraftServer {
         let parsed = match parse_palette_text(&raw) {
             Ok(p) => p,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
         let json = serde_json::to_string_pretty(&parsed)
@@ -843,7 +874,9 @@ impl PixcraftServer {
         let iso = match build_iso_tile(&params.spec) {
             Ok(res) => res,
             Err(err) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(err.to_string())]));
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    err.to_string(),
+                )]));
             }
         };
 
@@ -916,10 +949,7 @@ fn suffixed_path(base: &str, suffix: &str) -> String {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("sprite");
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("png");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
     path.with_file_name(format!("{stem}_{suffix}.{ext}"))
         .to_string_lossy()
         .into_owned()
@@ -974,5 +1004,125 @@ mod tests {
         assert!(tool_names.contains(&"pack_sprite_sheet".to_string()));
         assert!(tool_names.contains(&"animate_sprite".to_string()));
         assert!(tool_names.contains(&"preview_png".to_string()));
+        assert_eq!(tool_names.len(), 12);
+    }
+
+    #[tokio::test]
+    async fn mcp_tool_handlers_execute_cleanly() {
+        let server = PixcraftServer::new();
+
+        let pals = server.list_palettes().await.expect("list_palettes");
+        assert_ne!(pals.is_error, Some(true));
+
+        let imported = server
+            .import_palette_tool(Parameters(ImportPaletteParams {
+                path: None,
+                content: Some("#1a1c2c\nef7d57\n".into()),
+            }))
+            .await
+            .expect("import_palette");
+        assert_ne!(imported.is_error, Some(true));
+
+        let sprite = server
+            .compose_sprite_tool(Parameters(ComposeSpriteParams {
+                recipe: pixcraft_core::demo_sprite_recipe(),
+                output_path: None,
+                preview_path: None,
+            }))
+            .await
+            .expect("compose_sprite");
+        assert_ne!(sprite.is_error, Some(true));
+        assert_eq!(sprite.content.len(), 2);
+
+        let anim = server
+            .animate_sprite_tool(Parameters(AnimateSpriteParams {
+                spec: pixcraft_core::demo_sprite_anim_spec(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("animate_sprite");
+        assert_ne!(anim.is_error, Some(true));
+
+        let iso = server
+            .build_iso_tile_tool(Parameters(BuildIsoTileParams {
+                spec: pixcraft_core::demo_iso_tile_spec(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("build_iso_tile");
+        assert_ne!(iso.is_error, Some(true));
+
+        let wang = server
+            .build_wang_tileset_tool(Parameters(BuildWangParams {
+                spec: pixcraft_core::demo_wang_spec(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("build_wang_tileset");
+        assert_ne!(wang.is_error, Some(true));
+
+        let panel = server
+            .build_ui_panel_tool(Parameters(BuildUiPanelParams {
+                spec: pixcraft_core::demo_ui_panel_spec(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("build_ui_panel");
+        assert_ne!(panel.is_error, Some(true));
+
+        let fx = server
+            .build_fx_sheet_tool(Parameters(BuildFxSheetParams {
+                spec: pixcraft_core::demo_fx_spec(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("build_fx_sheet");
+        assert_ne!(fx.is_error, Some(true));
+
+        let atlas = server
+            .pack_sprite_sheet_tool(Parameters(PackSpriteSheetParams {
+                spec: pixcraft_core::demo_atlas_spec(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("pack_sprite_sheet");
+        assert_ne!(atlas.is_error, Some(true));
+
+        let turn = server
+            .render_turnaround_tool(Parameters(RenderTurnaroundParams {
+                recipe: pixcraft_core::demo_voxel_recipe(),
+                output_path: None,
+                preview_path: None,
+                meta_path: None,
+                tres_path: None,
+                texture_res_path: None,
+            }))
+            .await
+            .expect("render_turnaround");
+        assert_ne!(turn.is_error, Some(true));
     }
 }

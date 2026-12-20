@@ -345,7 +345,12 @@ fn paint_tile(
                 sample_material_pixel(material, px as i32, py as i32, ts, seed, &c.ramp)
             };
 
-            canvas.set_pixel((ox + px) as i32, (oy + py) as i32, [rgb[0], rgb[1], rgb[2], 255], false);
+            canvas.set_pixel(
+                (ox + px) as i32,
+                (oy + py) as i32,
+                [rgb[0], rgb[1], rgb[2], 255],
+                false,
+            );
         }
     }
 }

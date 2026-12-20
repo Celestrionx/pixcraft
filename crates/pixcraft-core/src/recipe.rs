@@ -299,15 +299,37 @@ fn apply_op(
     default_mirror: bool,
 ) -> Result<(), PixError> {
     match op {
-        DrawOp::Rect { x, y, w, h, color, mirror_x } => {
+        DrawOp::Rect {
+            x,
+            y,
+            w,
+            h,
+            color,
+            mirror_x,
+        } => {
             let rgba = color.resolve(palette)?;
             canvas.fill_rect(*x, *y, *w, *h, rgba, mirror_x.unwrap_or(default_mirror));
         }
-        DrawOp::Ellipse { x, y, w, h, color, mirror_x } => {
+        DrawOp::Ellipse {
+            x,
+            y,
+            w,
+            h,
+            color,
+            mirror_x,
+        } => {
             let rgba = color.resolve(palette)?;
             canvas.draw_ellipse(*x, *y, *w, *h, rgba, mirror_x.unwrap_or(default_mirror));
         }
-        DrawOp::Capsule { x0, y0, x1, y1, radius, color, mirror_x } => {
+        DrawOp::Capsule {
+            x0,
+            y0,
+            x1,
+            y1,
+            radius,
+            color,
+            mirror_x,
+        } => {
             let rgba = color.resolve(palette)?;
             canvas.draw_capsule(
                 *x0,
@@ -319,18 +341,34 @@ fn apply_op(
                 mirror_x.unwrap_or(default_mirror),
             );
         }
-        DrawOp::Line { x0, y0, x1, y1, color, mirror_x } => {
+        DrawOp::Line {
+            x0,
+            y0,
+            x1,
+            y1,
+            color,
+            mirror_x,
+        } => {
             let rgba = color.resolve(palette)?;
             canvas.draw_line(*x0, *y0, *x1, *y1, rgba, mirror_x.unwrap_or(default_mirror));
         }
-        DrawOp::Points { coords, color, mirror_x } => {
+        DrawOp::Points {
+            coords,
+            color,
+            mirror_x,
+        } => {
             let rgba = color.resolve(palette)?;
             let m = mirror_x.unwrap_or(default_mirror);
             for &[x, y] in coords {
                 canvas.set_pixel(x, y, rgba, m);
             }
         }
-        DrawOp::FloodFill { x, y, color, mirror_x } => {
+        DrawOp::FloodFill {
+            x,
+            y,
+            color,
+            mirror_x,
+        } => {
             let rgba = color.resolve(palette)?;
             canvas.flood_fill(*x, *y, rgba, mirror_x.unwrap_or(default_mirror));
         }

@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CanvasStats, ColorRef, DrawOp, OutlineSpec, PaletteSpec, PixError, PixelCanvas, SpriteRecipe, compose_sprite};
+use crate::{
+    CanvasStats, ColorRef, DrawOp, OutlineSpec, PaletteSpec, PixError, PixelCanvas, SpriteRecipe,
+    compose_sprite,
+};
 
 /// Named sprite entry included in a packed sprite atlas.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -95,9 +98,7 @@ pub fn pack_sprite_sheet(spec: &AtlasSpec) -> Result<PackedAtlas, PixError> {
         )));
     }
     if matches!(spec.columns, Some(0)) {
-        return Err(PixError::InvalidRecipe(
-            "atlas columns must be >= 1".into(),
-        ));
+        return Err(PixError::InvalidRecipe("atlas columns must be >= 1".into()));
     }
 
     let mut seen_names = HashSet::with_capacity(spec.entries.len());
@@ -263,8 +264,22 @@ pub fn demo_atlas_spec() -> AtlasSpec {
                 name: "potion".into(),
                 recipe: icon(
                     vec![
-                        DrawOp::Rect { x: 6, y: 2, w: 4, h: 3, color: ColorRef::Index(4), mirror_x: None },
-                        DrawOp::Ellipse { x: 4, y: 5, w: 8, h: 8, color: ColorRef::Index(6), mirror_x: None },
+                        DrawOp::Rect {
+                            x: 6,
+                            y: 2,
+                            w: 4,
+                            h: 3,
+                            color: ColorRef::Index(4),
+                            mirror_x: None,
+                        },
+                        DrawOp::Ellipse {
+                            x: 4,
+                            y: 5,
+                            w: 8,
+                            h: 8,
+                            color: ColorRef::Index(6),
+                            mirror_x: None,
+                        },
                     ],
                     false,
                 ),
@@ -273,8 +288,22 @@ pub fn demo_atlas_spec() -> AtlasSpec {
                 name: "sword".into(),
                 recipe: icon(
                     vec![
-                        DrawOp::Line { x0: 3, y0: 12, x1: 12, y1: 3, color: ColorRef::Index(10), mirror_x: None },
-                        DrawOp::Line { x0: 4, y0: 10, x1: 6, y1: 12, color: ColorRef::Index(14), mirror_x: None },
+                        DrawOp::Line {
+                            x0: 3,
+                            y0: 12,
+                            x1: 12,
+                            y1: 3,
+                            color: ColorRef::Index(10),
+                            mirror_x: None,
+                        },
+                        DrawOp::Line {
+                            x0: 4,
+                            y0: 10,
+                            x1: 6,
+                            y1: 12,
+                            color: ColorRef::Index(14),
+                            mirror_x: None,
+                        },
                     ],
                     false,
                 ),
@@ -283,8 +312,22 @@ pub fn demo_atlas_spec() -> AtlasSpec {
                 name: "shield".into(),
                 recipe: icon(
                     vec![
-                        DrawOp::Ellipse { x: 3, y: 2, w: 10, h: 11, color: ColorRef::Index(8), mirror_x: None },
-                        DrawOp::Rect { x: 7, y: 4, w: 2, h: 7, color: ColorRef::Index(14), mirror_x: None },
+                        DrawOp::Ellipse {
+                            x: 3,
+                            y: 2,
+                            w: 10,
+                            h: 11,
+                            color: ColorRef::Index(8),
+                            mirror_x: None,
+                        },
+                        DrawOp::Rect {
+                            x: 7,
+                            y: 4,
+                            w: 2,
+                            h: 7,
+                            color: ColorRef::Index(14),
+                            mirror_x: None,
+                        },
                     ],
                     false,
                 ),
@@ -293,9 +336,30 @@ pub fn demo_atlas_spec() -> AtlasSpec {
                 name: "key".into(),
                 recipe: icon(
                     vec![
-                        DrawOp::Ellipse { x: 3, y: 3, w: 6, h: 6, color: ColorRef::Index(14), mirror_x: None },
-                        DrawOp::Rect { x: 8, y: 5, w: 5, h: 2, color: ColorRef::Index(14), mirror_x: None },
-                        DrawOp::Rect { x: 11, y: 7, w: 2, h: 3, color: ColorRef::Index(14), mirror_x: None },
+                        DrawOp::Ellipse {
+                            x: 3,
+                            y: 3,
+                            w: 6,
+                            h: 6,
+                            color: ColorRef::Index(14),
+                            mirror_x: None,
+                        },
+                        DrawOp::Rect {
+                            x: 8,
+                            y: 5,
+                            w: 5,
+                            h: 2,
+                            color: ColorRef::Index(14),
+                            mirror_x: None,
+                        },
+                        DrawOp::Rect {
+                            x: 11,
+                            y: 7,
+                            w: 2,
+                            h: 3,
+                            color: ColorRef::Index(14),
+                            mirror_x: None,
+                        },
                     ],
                     false,
                 ),

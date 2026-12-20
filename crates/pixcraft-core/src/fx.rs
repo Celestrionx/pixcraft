@@ -102,9 +102,7 @@ pub fn build_fx_sheet(spec: &FxSpec) -> Result<FxOutput, PixError> {
         ));
     }
     if !(spec.fps.is_finite() && spec.fps > 0.0 && spec.fps <= 60.0) {
-        return Err(PixError::InvalidRecipe(
-            "fx fps must be in (0, 60]".into(),
-        ));
+        return Err(PixError::InvalidRecipe("fx fps must be in (0, 60]".into()));
     }
 
     let palette = Palette::resolve(&spec.palette)?;
@@ -215,16 +213,84 @@ fn render_fx_frame(
     let r_max = (w.min(h) * 0.5 - 2.0).max(3.0);
 
     match spec.style {
-        FxStyle::SlashArc => render_slash_arc(canvas, cx, cy, r_max, spec.direction_deg, spec.arc_deg, t, c_lo, c_mid, c_hi),
-        FxStyle::SpinRing => render_spin_ring(canvas, cx, cy, r_max, idx, spec.frame_count, c_lo, c_mid, c_hi),
+        FxStyle::SlashArc => render_slash_arc(
+            canvas,
+            cx,
+            cy,
+            r_max,
+            spec.direction_deg,
+            spec.arc_deg,
+            t,
+            c_lo,
+            c_mid,
+            c_hi,
+        ),
+        FxStyle::SpinRing => render_spin_ring(
+            canvas,
+            cx,
+            cy,
+            r_max,
+            idx,
+            spec.frame_count,
+            c_lo,
+            c_mid,
+            c_hi,
+        ),
         FxStyle::Shockwave => render_shockwave(canvas, cx, cy, r_max, t, c_lo, c_mid, c_hi),
-        FxStyle::HitSparks => render_hit_sparks(canvas, cx, cy, r_max, t, spec.seed, c_lo, c_mid, c_hi),
-        FxStyle::ProjectileBolt => render_projectile_bolt(canvas, cx, cy, r_max, spec.direction_deg, idx, spec.frame_count, c_lo, c_mid, c_hi),
-        FxStyle::ExplosionBurst => render_explosion(canvas, cx, cy, r_max, t, spec.seed, c_lo, c_mid, c_hi),
-        FxStyle::FlameJet => render_flame_jet(canvas, cx, h, r_max, idx, spec.frame_count, spec.seed, c_lo, c_mid, c_hi),
-        FxStyle::PoisonCloud => render_poison_cloud(canvas, cx, cy, r_max, idx, spec.frame_count, spec.seed, c_lo, c_mid, c_hi),
+        FxStyle::HitSparks => {
+            render_hit_sparks(canvas, cx, cy, r_max, t, spec.seed, c_lo, c_mid, c_hi)
+        }
+        FxStyle::ProjectileBolt => render_projectile_bolt(
+            canvas,
+            cx,
+            cy,
+            r_max,
+            spec.direction_deg,
+            idx,
+            spec.frame_count,
+            c_lo,
+            c_mid,
+            c_hi,
+        ),
+        FxStyle::ExplosionBurst => {
+            render_explosion(canvas, cx, cy, r_max, t, spec.seed, c_lo, c_mid, c_hi)
+        }
+        FxStyle::FlameJet => render_flame_jet(
+            canvas,
+            cx,
+            h,
+            r_max,
+            idx,
+            spec.frame_count,
+            spec.seed,
+            c_lo,
+            c_mid,
+            c_hi,
+        ),
+        FxStyle::PoisonCloud => render_poison_cloud(
+            canvas,
+            cx,
+            cy,
+            r_max,
+            idx,
+            spec.frame_count,
+            spec.seed,
+            c_lo,
+            c_mid,
+            c_hi,
+        ),
         FxStyle::FrostShatter => render_frost_shatter(canvas, cx, cy, r_max, t, c_lo, c_mid, c_hi),
-        FxStyle::PortalPulse => render_portal_pulse(canvas, cx, cy, r_max, idx, spec.frame_count, c_lo, c_mid, c_hi),
+        FxStyle::PortalPulse => render_portal_pulse(
+            canvas,
+            cx,
+            cy,
+            r_max,
+            idx,
+            spec.frame_count,
+            c_lo,
+            c_mid,
+            c_hi,
+        ),
     }
 }
 
@@ -350,8 +416,22 @@ fn render_shockwave(
         }
     }
     if t < 0.5 {
-        canvas.draw_line((cx - 2.0) as i32, cy as i32, (cx + 2.0) as i32, cy as i32, c_hi, false);
-        canvas.draw_line(cx as i32, (cy - 2.0) as i32, cx as i32, (cy + 2.0) as i32, c_hi, false);
+        canvas.draw_line(
+            (cx - 2.0) as i32,
+            cy as i32,
+            (cx + 2.0) as i32,
+            cy as i32,
+            c_hi,
+            false,
+        );
+        canvas.draw_line(
+            cx as i32,
+            (cy - 2.0) as i32,
+            cx as i32,
+            (cy + 2.0) as i32,
+            c_hi,
+            false,
+        );
     }
 }
 
@@ -422,9 +502,25 @@ fn render_projectile_bolt(
     let tail_y = (cy - dy * r_max * (0.55 + 0.15 * pulse)).round() as i32;
 
     canvas.draw_capsule(tail_x, tail_y, tip_x, tip_y, 2.2, c_lo, false);
-    canvas.draw_capsule((cx - dx * 2.0) as i32, (cy - dy * 2.0) as i32, tip_x, tip_y, 1.5, c_mid, false);
+    canvas.draw_capsule(
+        (cx - dx * 2.0) as i32,
+        (cy - dy * 2.0) as i32,
+        tip_x,
+        tip_y,
+        1.5,
+        c_mid,
+        false,
+    );
     let head_r = if idx.is_multiple_of(2) { 2.0 } else { 1.4 };
-    canvas.draw_capsule(cx.round() as i32, cy.round() as i32, tip_x, tip_y, head_r, c_hi, false);
+    canvas.draw_capsule(
+        cx.round() as i32,
+        cy.round() as i32,
+        tip_x,
+        tip_y,
+        head_r,
+        c_hi,
+        false,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -443,7 +539,8 @@ fn render_explosion(
     let spread = r_max * 0.55 * t;
     let blob_r = (r_max * (0.42 * (1.0 - t * 0.45))).max(1.5);
     for i in 0..blobs {
-        let ang = (i as f32 / blobs as f32) * 2.0 * PI + (hash_u32(seed + i as u32) % 30) as f32 * 0.02;
+        let ang =
+            (i as f32 / blobs as f32) * 2.0 * PI + (hash_u32(seed + i as u32) % 30) as f32 * 0.02;
         let bx = cx + ang.cos() * spread;
         let by = cy + ang.sin() * spread;
         let d = (blob_r * 2.0).round() as i32;
@@ -480,12 +577,37 @@ fn render_flame_jet(
     let sway = (phase.sin() * (r_max * 0.18)).round() as i32;
     let base_y = (h - 3.0) as i32;
     let tip_y = (h * 0.18 + phase.cos() * 2.0).round() as i32;
-    canvas.draw_capsule(cx as i32, base_y, cx as i32 + sway, tip_y, r_max * 0.38, c_lo, false);
-    canvas.draw_capsule(cx as i32, base_y - 1, cx as i32 + sway / 2, tip_y + 3, r_max * 0.25, c_mid, false);
-    canvas.draw_capsule(cx as i32, base_y - 2, cx as i32, (tip_y + base_y) / 2, r_max * 0.14, c_hi, false);
+    canvas.draw_capsule(
+        cx as i32,
+        base_y,
+        cx as i32 + sway,
+        tip_y,
+        r_max * 0.38,
+        c_lo,
+        false,
+    );
+    canvas.draw_capsule(
+        cx as i32,
+        base_y - 1,
+        cx as i32 + sway / 2,
+        tip_y + 3,
+        r_max * 0.25,
+        c_mid,
+        false,
+    );
+    canvas.draw_capsule(
+        cx as i32,
+        base_y - 2,
+        cx as i32,
+        (tip_y + base_y) / 2,
+        r_max * 0.14,
+        c_hi,
+        false,
+    );
 
     // Rising spark pixel
-    let spark_y = ((base_y - 4) - ((idx * 3 + (hash_u32(seed) % 5)) as i32 % (base_y - tip_y).max(2))).max(2);
+    let spark_y =
+        ((base_y - 4) - ((idx * 3 + (hash_u32(seed) % 5)) as i32 % (base_y - tip_y).max(2))).max(2);
     canvas.set_pixel(cx as i32 - sway, spark_y, c_hi, false);
 }
 

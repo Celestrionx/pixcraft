@@ -10,7 +10,17 @@ pub const MAX_CANVAS_DIM: u32 = 256;
 pub const MAX_SHEET_DIM: u32 = 1024;
 
 /// Axis/pattern direction for Bayer 4x4 ordered-dither gradients.
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, schemars::JsonSchema, PartialEq, Eq, Default)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    PartialEq,
+    Eq,
+    Default,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum GradientDirection {
     #[default]
@@ -20,12 +30,7 @@ pub enum GradientDirection {
     Radial,
 }
 
-const BAYER_4X4: [[u8; 4]; 4] = [
-    [0, 8, 2, 10],
-    [12, 4, 14, 6],
-    [3, 11, 1, 9],
-    [15, 7, 13, 5],
-];
+const BAYER_4X4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /// Deterministic RGBA8 pixel buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,15 +120,7 @@ impl PixelCanvas {
     }
 
     /// Draws a filled pixel-locked ellipse inside the bounding box `[x, x+w) x [y, y+h)`.
-    pub fn draw_ellipse(
-        &mut self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        color: [u8; 4],
-        mirror_x: bool,
-    ) {
+    pub fn draw_ellipse(&mut self, x: i32, y: i32, w: i32, h: i32, color: [u8; 4], mirror_x: bool) {
         if w <= 0 || h <= 0 {
             return;
         }
@@ -314,9 +311,9 @@ impl PixelCanvas {
                         ((dist - 0.75).max(0.0) / (radius - 0.75).max(1.0)).clamp(0.0, 1.0)
                     }
                 };
-                let threshold = f32::from(
-                    BAYER_4X4[py.rem_euclid(4) as usize][px.rem_euclid(4) as usize],
-                ) + 0.5;
+                let threshold =
+                    f32::from(BAYER_4X4[py.rem_euclid(4) as usize][px.rem_euclid(4) as usize])
+                        + 0.5;
                 let color = if t * 16.0 >= threshold { to } else { from };
                 self.set_pixel(px, py, color, mirror_x);
             }
@@ -363,7 +360,11 @@ impl PixelCanvas {
 
         if cast_contact_shadow {
             let shadow_mask = |sx: i32, sy: i32| -> bool {
-                sx >= 0 && sy >= 0 && sx < w && sy < h && layer.pixels[(sy * w + sx) as usize][3] > 0
+                sx >= 0
+                    && sy >= 0
+                    && sx < w
+                    && sy < h
+                    && layer.pixels[(sy * w + sx) as usize][3] > 0
             };
 
             for y in 0..h {
@@ -454,9 +455,14 @@ impl PixelCanvas {
         let h = self.height as i32;
         let offsets: &[(i32, i32)] = if eight_way {
             &[
-                (-1, -1), (0, -1), (1, -1),
-                (-1, 0),           (1, 0),
-                (-1, 1),  (0, 1),  (1, 1),
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (-1, 0),
+                (1, 0),
+                (-1, 1),
+                (0, 1),
+                (1, 1),
             ]
         } else {
             &[(0, -1), (-1, 0), (1, 0), (0, 1)]
@@ -570,7 +576,12 @@ impl PixelCanvas {
         let mut bytes = Vec::new();
         let raw: Vec<u8> = self.pixels.iter().flat_map(|p| *p).collect();
         PngEncoder::new(&mut bytes)
-            .write_image(&raw, self.width, self.height, image::ExtendedColorType::Rgba8)
+            .write_image(
+                &raw,
+                self.width,
+                self.height,
+                image::ExtendedColorType::Rgba8,
+            )
             .map_err(|e| PixError::EncodeFailed(e.to_string()))?;
         Ok(bytes)
     }
@@ -604,7 +615,9 @@ impl PixelCanvas {
 }
 
 /// Summary telemetry used by MCP agents and tests.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 pub struct CanvasStats {
     pub width: u32,
     pub height: u32,

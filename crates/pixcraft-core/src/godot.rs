@@ -21,7 +21,11 @@ struct AnimClip {
 }
 
 /// Derives a safe `res://...` texture path when the caller does not pass an explicit `res_path`.
-pub fn resolve_res_path(explicit: Option<&str>, png_path: Option<&str>, fallback_name: &str) -> String {
+pub fn resolve_res_path(
+    explicit: Option<&str>,
+    png_path: Option<&str>,
+    fallback_name: &str,
+) -> String {
     if let Some(raw) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
         if raw.starts_with("res://") {
             return raw.to_string();
@@ -102,7 +106,9 @@ pub fn wang_tileset_to_godot_tres(meta: &WangAtlasMeta, texture_res_path: &str) 
             out.push_str(&format!("{prefix}/terrains_peering_bit/top_side = 0\n"));
         }
         if p.top_right {
-            out.push_str(&format!("{prefix}/terrains_peering_bit/top_right_corner = 0\n"));
+            out.push_str(&format!(
+                "{prefix}/terrains_peering_bit/top_right_corner = 0\n"
+            ));
         }
         if p.right {
             out.push_str(&format!("{prefix}/terrains_peering_bit/right_side = 0\n"));
@@ -124,7 +130,9 @@ pub fn wang_tileset_to_godot_tres(meta: &WangAtlasMeta, texture_res_path: &str) 
             out.push_str(&format!("{prefix}/terrains_peering_bit/left_side = 0\n"));
         }
         if p.top_left {
-            out.push_str(&format!("{prefix}/terrains_peering_bit/top_left_corner = 0\n"));
+            out.push_str(&format!(
+                "{prefix}/terrains_peering_bit/top_left_corner = 0\n"
+            ));
         }
     }
 
@@ -173,19 +181,13 @@ pub fn iso_tile_to_godot_tres(meta: &IsoTileMeta, texture_res_path: &str) -> Str
 
 /// Exports an `FxSheetMeta` VFX strip as a Godot 4 `SpriteFrames` `.tres` resource.
 pub fn fx_sheet_to_godot_tres(meta: &FxSheetMeta, texture_res_path: &str) -> String {
-    let rects = meta
-        .frames
-        .iter()
-        .map(|f| (f.x, f.y, f.width, f.height));
+    let rects = meta.frames.iter().map(|f| (f.x, f.y, f.width, f.height));
     strip_frames_to_tres(texture_res_path, "fx", meta.fps, meta.looping, rects)
 }
 
 /// Exports a `SpriteAnimMeta` 2D animation strip as a Godot 4 `SpriteFrames` `.tres` resource.
 pub fn anim2d_to_godot_tres(meta: &SpriteAnimMeta, texture_res_path: &str) -> String {
-    let rects = meta
-        .frames
-        .iter()
-        .map(|f| (f.x, f.y, f.width, f.height));
+    let rects = meta.frames.iter().map(|f| (f.x, f.y, f.width, f.height));
     strip_frames_to_tres(texture_res_path, &meta.name, meta.fps, meta.looping, rects)
 }
 
@@ -287,12 +289,12 @@ pub fn atlas_to_godot_tres(meta: &AtlasMeta, texture_res_path: &str) -> String {
         .map(|f| {
             let trim_w = f.source_width.saturating_sub(f.width);
             let trim_h = f.source_height.saturating_sub(f.height);
-            let margin = if meta.trimmed && (f.offset_x > 0 || f.offset_y > 0 || trim_w > 0 || trim_h > 0)
-            {
-                Some((f.offset_x, f.offset_y, trim_w, trim_h))
-            } else {
-                None
-            };
+            let margin =
+                if meta.trimmed && (f.offset_x > 0 || f.offset_y > 0 || trim_w > 0 || trim_h > 0) {
+                    Some((f.offset_x, f.offset_y, trim_w, trim_h))
+                } else {
+                    None
+                };
             FrameRect {
                 x: f.x,
                 y: f.y,
@@ -366,7 +368,10 @@ fn render_sprite_frames_tres(
         }
         out.push_str("],\n");
         out.push_str(&format!("\"loop\": {},\n", clip.looping));
-        out.push_str(&format!("\"name\": &\"{}\",\n", escape_tres_str(&clip.name)));
+        out.push_str(&format!(
+            "\"name\": &\"{}\",\n",
+            escape_tres_str(&clip.name)
+        ));
         out.push_str(&format!("\"speed\": {:.1}\n}}", clip.fps));
     }
     out.push_str("]\n");

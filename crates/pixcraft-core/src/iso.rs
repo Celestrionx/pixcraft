@@ -129,7 +129,12 @@ pub fn build_iso_tile(spec: &IsoTileSpec) -> Result<IsoTileOutput, PixError> {
             {
                 rgb = top_ramp.hi;
             }
-            canvas.set_pixel(ox as i32 + px, oy as i32 + py, [rgb[0], rgb[1], rgb[2], 255], false);
+            canvas.set_pixel(
+                ox as i32 + px,
+                oy as i32 + py,
+                [rgb[0], rgb[1], rgb[2], 255],
+                false,
+            );
         }
     }
 
@@ -143,7 +148,11 @@ pub fn build_iso_tile(spec: &IsoTileSpec) -> Result<IsoTileOutput, PixError> {
             for ey in 1..=spec.elevation as i32 {
                 let py = start_y + ey;
                 let base_tone = if spec.material == MaterialPattern::Speckle {
-                    if right_face { side_ramp.lo } else { side_ramp.base }
+                    if right_face {
+                        side_ramp.lo
+                    } else {
+                        side_ramp.base
+                    }
                 } else {
                     let sampled = sample_material_pixel(
                         spec.material,

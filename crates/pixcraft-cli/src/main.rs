@@ -15,7 +15,10 @@ use pixcraft_core::{
 };
 
 #[derive(Parser)]
-#[command(name = "pixcraft-cli", about = "Local snapshot runner for pixcraft-core")]
+#[command(
+    name = "pixcraft-cli",
+    about = "Local snapshot runner for pixcraft-core"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -333,7 +336,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "tileset.png");
-                write_bytes(&tres_path, wang_tileset_to_godot_tres(&tileset.meta, &res).as_bytes())?;
+                write_bytes(
+                    &tres_path,
+                    wang_tileset_to_godot_tres(&tileset.meta, &res).as_bytes(),
+                )?;
             }
             println!(
                 "{}",
@@ -356,8 +362,9 @@ fn main() -> anyhow::Result<()> {
         } => {
             let mut voxel_recipe: VoxelRecipe = match spec {
                 Some(path) => {
-                    let raw = fs::read_to_string(&path)
-                        .with_context(|| format!("failed reading voxel recipe {}", path.display()))?;
+                    let raw = fs::read_to_string(&path).with_context(|| {
+                        format!("failed reading voxel recipe {}", path.display())
+                    })?;
                     serde_json::from_str(&raw).context("failed parsing VoxelRecipe JSON")?
                 }
                 None => demo_voxel_recipe(),
@@ -376,7 +383,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = &tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "sheet.png");
-                write_bytes(tres_path, turnaround_to_godot_tres(&sheet.meta, &res).as_bytes())?;
+                write_bytes(
+                    tres_path,
+                    turnaround_to_godot_tres(&sheet.meta, &res).as_bytes(),
+                )?;
             }
             for layer in &sheet.layers {
                 let l_out = suffixed_png_path(&out, &layer.layer);
@@ -388,7 +398,10 @@ fn main() -> anyhow::Result<()> {
                 if let Some(tres_path) = &tres {
                     let l_tres = suffixed_png_path(tres_path, &layer.layer);
                     let l_res = resolve_res_path(None, l_out.to_str(), "layer.png");
-                    write_bytes(&l_tres, turnaround_to_godot_tres(&sheet.meta, &l_res).as_bytes())?;
+                    write_bytes(
+                        &l_tres,
+                        turnaround_to_godot_tres(&sheet.meta, &l_res).as_bytes(),
+                    )?;
                 }
             }
             let meta_json = serde_json::to_string_pretty(&sheet.meta)?;
@@ -418,8 +431,9 @@ fn main() -> anyhow::Result<()> {
         } => {
             let mut ui_spec: UiPanelSpec = match spec {
                 Some(path) => {
-                    let raw = fs::read_to_string(&path)
-                        .with_context(|| format!("failed reading ui panel spec {}", path.display()))?;
+                    let raw = fs::read_to_string(&path).with_context(|| {
+                        format!("failed reading ui panel spec {}", path.display())
+                    })?;
                     serde_json::from_str(&raw).context("failed parsing UiPanelSpec JSON")?
                 }
                 None => demo_ui_panel_spec(),
@@ -454,7 +468,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "ui_panel.png");
-                write_bytes(&tres_path, ui_panel_to_godot_tres(&panel.meta, &res).as_bytes())?;
+                write_bytes(
+                    &tres_path,
+                    ui_panel_to_godot_tres(&panel.meta, &res).as_bytes(),
+                )?;
             }
             println!(
                 "{}",
@@ -510,7 +527,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "fx_sheet.png");
-                write_bytes(&tres_path, fx_sheet_to_godot_tres(&fx_out.meta, &res).as_bytes())?;
+                write_bytes(
+                    &tres_path,
+                    fx_sheet_to_godot_tres(&fx_out.meta, &res).as_bytes(),
+                )?;
             }
             println!(
                 "{}",
@@ -586,7 +606,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "atlas.png");
-                write_bytes(&tres_path, atlas_to_godot_tres(&packed.meta, &res).as_bytes())?;
+                write_bytes(
+                    &tres_path,
+                    atlas_to_godot_tres(&packed.meta, &res).as_bytes(),
+                )?;
             }
             println!(
                 "{}",
@@ -639,7 +662,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "anim.png");
-                write_bytes(&tres_path, anim2d_to_godot_tres(&anim.meta, &res).as_bytes())?;
+                write_bytes(
+                    &tres_path,
+                    anim2d_to_godot_tres(&anim.meta, &res).as_bytes(),
+                )?;
             }
             println!(
                 "{}",
@@ -696,7 +722,10 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(tres_path) = tres {
                 let res = resolve_res_path(res_path.as_deref(), out.to_str(), "iso_tile.png");
-                write_bytes(&tres_path, iso_tile_to_godot_tres(&iso.meta, &res).as_bytes())?;
+                write_bytes(
+                    &tres_path,
+                    iso_tile_to_godot_tres(&iso.meta, &res).as_bytes(),
+                )?;
             }
             println!(
                 "{}",
@@ -738,10 +767,7 @@ fn suffixed_png_path(base: &std::path::Path, suffix: &str) -> PathBuf {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("sprite");
-    let ext = base
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("png");
+    let ext = base.extension().and_then(|e| e.to_str()).unwrap_or("png");
     base.with_file_name(format!("{stem}_{suffix}.{ext}"))
 }
 
@@ -751,4 +777,121 @@ fn write_bytes(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
     }
     fs::write(path, bytes)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_all_subcommands_and_suffixed_paths() {
+        assert_eq!(
+            suffixed_png_path(std::path::Path::new("out/hero.png"), "gear"),
+            PathBuf::from("out/hero_gear.png")
+        );
+
+        let cases: &[&[&str]] = &[
+            &["pixcraft-cli", "demo", "--out", "a.png"],
+            &[
+                "pixcraft-cli",
+                "render",
+                "--recipe",
+                "r.json",
+                "--out",
+                "a.png",
+            ],
+            &[
+                "pixcraft-cli",
+                "wang",
+                "--layout",
+                "blob47",
+                "--material",
+                "brick",
+                "--out",
+                "w.png",
+                "--tres",
+                "w.tres",
+            ],
+            &[
+                "pixcraft-cli",
+                "iso-tile",
+                "--tile-width",
+                "32",
+                "--elevation",
+                "12",
+                "--material",
+                "moss",
+                "--out",
+                "i.png",
+                "--tres",
+                "i.tres",
+            ],
+            &[
+                "pixcraft-cli",
+                "turnaround",
+                "--dirs",
+                "isometric-four",
+                "--out",
+                "t.png",
+                "--tres",
+                "t.tres",
+            ],
+            &[
+                "pixcraft-cli",
+                "ui-panel",
+                "--style",
+                "obsidian-gold",
+                "--out",
+                "u.png",
+            ],
+            &[
+                "pixcraft-cli",
+                "fx",
+                "--style",
+                "slash-arc",
+                "--frames",
+                "5",
+                "--out",
+                "f.png",
+            ],
+            &[
+                "pixcraft-cli",
+                "recolor",
+                "--input",
+                "a.png",
+                "--spec",
+                "s.json",
+                "--out",
+                "b.png",
+            ],
+            &[
+                "pixcraft-cli",
+                "atlas",
+                "--trim",
+                "--columns",
+                "2",
+                "--out",
+                "at.png",
+            ],
+            &[
+                "pixcraft-cli",
+                "animate",
+                "--motion",
+                "bob",
+                "--frames",
+                "4",
+                "--out",
+                "an.png",
+            ],
+            &["pixcraft-cli", "palettes"],
+            &["pixcraft-cli", "parse-palette", "--input", "p.gpl"],
+        ];
+
+        for argv in cases {
+            assert!(
+                Cli::try_parse_from(*argv).is_ok(),
+                "failed parsing argv: {argv:?}"
+            );
+        }
+    }
 }

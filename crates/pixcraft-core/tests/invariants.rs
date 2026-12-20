@@ -6,8 +6,8 @@ use pixcraft_core::{
     PaletteFormat, PaletteSpec, PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError,
     PixelCanvas, PixelFont, ShadeSpec, SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
     WangLayout, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet,
-    build_iso_tile, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec,
-    demo_fx_spec, demo_iso_tile_spec, demo_sprite_anim_spec, demo_sprite_recipe,
+    build_iso_tile, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite,
+    demo_atlas_spec, demo_fx_spec, demo_iso_tile_spec, demo_sprite_anim_spec, demo_sprite_recipe,
     demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres,
     iso_tile_to_godot_tres, list_presets, measure_text, pack_sprite_sheet, parse_palette_text,
     recolor_png_bytes, render_turnaround, resolve_res_path, sample_material_pixel,
@@ -31,7 +31,11 @@ fn demo_recipe_enforces_palette_and_hard_alpha_invariants() {
     assert!(composed.preview_png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
     for px in composed.canvas.pixels() {
-        assert!(px[3] == 0 || px[3] == 255, "semi-transparent alpha leaked: {:?}", px);
+        assert!(
+            px[3] == 0 || px[3] == 255,
+            "semi-transparent alpha leaked: {:?}",
+            px
+        );
         if px[3] == 255 {
             assert!(
                 allowed.contains(&[px[0], px[1], px[2]]),
@@ -143,7 +147,12 @@ fn palette_ramps_preserve_hue_and_demo_top_outline_is_unclipped() {
     assert_eq!(db16.shade_rgb([0x85, 0x4c, 0x30], -1), [0x44, 0x24, 0x34]);
 
     let demo = compose_sprite(&demo_sprite_recipe()).unwrap();
-    assert!(!demo.stats.palette_colors_used.contains(&"#757161".to_string()));
+    assert!(
+        !demo
+            .stats
+            .palette_colors_used
+            .contains(&"#757161".to_string())
+    );
     // Plume apex at x=7, y=1 must have its 1px outline intact at x=7, y=0
     assert_eq!(demo.canvas.get_pixel(7, 0), Some([0x14, 0x0c, 0x1c, 0xff]));
     assert_ne!(demo.canvas.get_pixel(7, 1), Some([0x14, 0x0c, 0x1c, 0xff]));
@@ -188,9 +197,15 @@ fn contact_shadows_darken_underlying_layer_junction() {
 
     let composed = compose_sprite(&recipe).unwrap();
     // Steel pixel directly below crimson band (x=4, y=6) gets shaded to DB16 charcoal (#4e4a4e)
-    assert_eq!(composed.canvas.get_pixel(4, 6), Some([0x4e, 0x4a, 0x4e, 0xff]));
+    assert_eq!(
+        composed.canvas.get_pixel(4, 6),
+        Some([0x4e, 0x4a, 0x4e, 0xff])
+    );
     // Steel pixel above crimson band (x=4, y=3) stays base steel (#8595a1)
-    assert_eq!(composed.canvas.get_pixel(4, 3), Some([0x85, 0x95, 0xa1, 0xff]));
+    assert_eq!(
+        composed.canvas.get_pixel(4, 3),
+        Some([0x85, 0x95, 0xa1, 0xff])
+    );
 }
 
 #[test]
@@ -405,7 +420,10 @@ fn ui_panel_enforces_nine_slice_margins_palette_and_states() {
     bad.width = 16;
     bad.height = 16;
     bad.border = 8;
-    assert!(matches!(build_ui_panel(&bad), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        build_ui_panel(&bad),
+        Err(PixError::InvalidRecipe(_))
+    ));
 }
 
 #[test]
@@ -448,7 +466,10 @@ fn voxel_turnaround_split_layers_preserves_occlusion_and_silhouette() {
         }
 
         if expected[3] == 0 {
-            assert!(layer_hits.is_empty(), "unexpected layer pixel at ({x}, {y})");
+            assert!(
+                layer_hits.is_empty(),
+                "unexpected layer pixel at ({x}, {y})"
+            );
         } else {
             assert!(!layer_hits.is_empty(), "missing layer pixel at ({x}, {y})");
             assert!(
@@ -586,7 +607,10 @@ fn fx_sheets_enforce_palette_purity_alpha_and_distinct_frames() {
 
     let mut bad = base;
     bad.frame_count = 1;
-    assert!(matches!(build_fx_sheet(&bad), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        build_fx_sheet(&bad),
+        Err(PixError::InvalidRecipe(_))
+    ));
 }
 
 #[test]
@@ -626,7 +650,7 @@ fn palette_swap_enforces_purity_hard_alpha_and_cross_palette_remap() {
     let mut noisy = PixelCanvas::new(4, 2).unwrap();
     noisy.set_pixel(0, 0, [0x14, 0x0c, 0x1c, 255], false); // db16[0] -> gb[0] = #0f380f
     noisy.set_pixel(1, 0, [0xd0, 0x46, 0x48, 200], false); // db16[6] semi-opaque -> explicit override gb[3] = #9bbc0f
-    noisy.set_pixel(2, 0, [0xd0, 0x46, 0x48, 64], false);  // below threshold -> transparent
+    noisy.set_pixel(2, 0, [0xd0, 0x46, 0x48, 64], false); // below threshold -> transparent
     let noisy_png = noisy.encode_png().unwrap();
 
     let gb_remap = PaletteSwapSpec {
@@ -640,8 +664,14 @@ fn palette_swap_enforces_purity_hard_alpha_and_cross_palette_remap() {
         alpha_threshold: 128,
     };
     let recolored = recolor_png_bytes(&noisy_png, &gb_remap, Some(4)).expect("gb remap succeeds");
-    assert_eq!(recolored.canvas.get_pixel(0, 0), Some([0x0f, 0x38, 0x0f, 255]));
-    assert_eq!(recolored.canvas.get_pixel(1, 0), Some([0x9b, 0xbc, 0x0f, 255]));
+    assert_eq!(
+        recolored.canvas.get_pixel(0, 0),
+        Some([0x0f, 0x38, 0x0f, 255])
+    );
+    assert_eq!(
+        recolored.canvas.get_pixel(1, 0),
+        Some([0x9b, 0xbc, 0x0f, 255])
+    );
     assert_eq!(recolored.canvas.get_pixel(2, 0), Some([0, 0, 0, 0]));
 
     let gb_palette = Palette::resolve(&PaletteSpec::Preset("gb".into())).unwrap();
@@ -657,8 +687,12 @@ fn palette_swap_enforces_purity_hard_alpha_and_cross_palette_remap() {
     let mut sheet = PixelCanvas::new_sheet(320, 64).unwrap();
     sheet.set_pixel(300, 32, [0xd0, 0x46, 0x48, 255], false);
     let sheet_png = sheet.encode_png().unwrap();
-    let sheet_recolored = recolor_png_bytes(&sheet_png, &gb_remap, None).expect("sheet recolor succeeds");
-    assert_eq!(sheet_recolored.canvas.get_pixel(300, 32), Some([0x9b, 0xbc, 0x0f, 255]));
+    let sheet_recolored =
+        recolor_png_bytes(&sheet_png, &gb_remap, None).expect("sheet recolor succeeds");
+    assert_eq!(
+        sheet_recolored.canvas.get_pixel(300, 32),
+        Some([0x9b, 0xbc, 0x0f, 255])
+    );
 
     // 4. Rejects invalid specs
     let empty_spec = PaletteSwapSpec {
@@ -701,7 +735,10 @@ fn procedural_materials_are_periodic_palette_pure_and_render_in_wang_and_recipes
                 distinct.insert(c0);
             }
         }
-        assert!(distinct.len() >= 2, "pattern {pattern:?} should have surface contrast");
+        assert!(
+            distinct.len() >= 2,
+            "pattern {pattern:?} should have surface contrast"
+        );
     }
 
     // 2. Wang tileset with Brick material builds cleanly with flush connected tiles & multi-tone surfaces
@@ -789,7 +826,9 @@ fn sprite_atlas_packer_packs_grid_trims_and_rejects_invalid_specs() {
     for py in 0..f0.height {
         for px in 0..f0.width {
             assert_eq!(
-                trimmed.canvas.get_pixel((f0.x + px) as i32, (f0.y + py) as i32),
+                trimmed
+                    .canvas
+                    .get_pixel((f0.x + px) as i32, (f0.y + py) as i32),
                 potion_orig
                     .canvas
                     .get_pixel((f0.offset_x + px) as i32, (f0.offset_y + py) as i32)
@@ -800,18 +839,33 @@ fn sprite_atlas_packer_packs_grid_trims_and_rejects_invalid_specs() {
     // 3. Rejects empty entries and duplicate frame names
     let mut empty = demo.clone();
     empty.entries.clear();
-    assert!(matches!(pack_sprite_sheet(&empty), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        pack_sprite_sheet(&empty),
+        Err(PixError::InvalidRecipe(_))
+    ));
 
     let mut dup = demo;
     dup.entries[1].name = "potion".into();
-    assert!(matches!(pack_sprite_sheet(&dup), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        pack_sprite_sheet(&dup),
+        Err(PixError::InvalidRecipe(_))
+    ));
 }
 
 #[test]
 fn bitmap_font_renders_crisp_unmirrored_glyphs_and_drop_shadows() {
-    assert_eq!(measure_text("HP", PixelFont::Compact3x5, 1, 1).unwrap(), (7, 5));
-    assert_eq!(measure_text("E\nQ", PixelFont::Compact3x5, 1, 1).unwrap(), (3, 11));
-    assert_eq!(measure_text("+1", PixelFont::Standard5x7, 2, 1).unwrap(), (22, 14));
+    assert_eq!(
+        measure_text("HP", PixelFont::Compact3x5, 1, 1).unwrap(),
+        (7, 5)
+    );
+    assert_eq!(
+        measure_text("E\nQ", PixelFont::Compact3x5, 1, 1).unwrap(),
+        (3, 11)
+    );
+    assert_eq!(
+        measure_text("+1", PixelFont::Standard5x7, 2, 1).unwrap(),
+        (22, 14)
+    );
 
     assert!(matches!(
         measure_text("", PixelFont::Compact3x5, 1, 1),
@@ -845,7 +899,7 @@ fn bitmap_font_renders_crisp_unmirrored_glyphs_and_drop_shadows() {
                 x: 2,
                 y: 3,
                 text: "L".into(),
-                color: ColorRef::Index(15), // #deeed6 cream glyph
+                color: ColorRef::Index(15),       // #deeed6 cream glyph
                 shadow: Some(ColorRef::Index(0)), // #140c1c shadow
                 font: PixelFont::Compact3x5,
                 scale: 1,
@@ -983,12 +1037,15 @@ fn polygons_and_dither_gradients_preserve_purity_tips_and_bayer_checks() {
         color: ColorRef::Index(6),
         mirror_x: None,
     }];
-    assert!(matches!(compose_sprite(&bad_poly), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        compose_sprite(&bad_poly),
+        Err(PixError::InvalidRecipe(_))
+    ));
 
     // 2. Bayer 4x4 ordered-dither gradients across all 4 directions stay strictly in [from, to]
     let db16 = Palette::resolve(&PaletteSpec::Preset("db16".into())).unwrap();
     let from_rgb = db16.get(2).unwrap(); // #30346d deep navy
-    let to_rgb = db16.get(8).unwrap();   // #597dce bright blue
+    let to_rgb = db16.get(8).unwrap(); // #597dce bright blue
     for dir in [
         GradientDirection::Vertical,
         GradientDirection::Horizontal,
@@ -1016,7 +1073,11 @@ fn polygons_and_dither_gradients_preserve_purity_tips_and_bayer_checks() {
             preview_scale: 4,
         };
         let sky = compose_sprite(&sky_recipe).expect("dither gradient composes");
-        assert_eq!(sky.stats.palette_colors_used.len(), 2, "dir {dir:?} must dither both colors");
+        assert_eq!(
+            sky.stats.palette_colors_used.len(),
+            2,
+            "dir {dir:?} must dither both colors"
+        );
         for px in sky.canvas.pixels() {
             assert_eq!(px[3], 255);
             let rgb = [px[0], px[1], px[2]];
@@ -1024,20 +1085,44 @@ fn polygons_and_dither_gradients_preserve_purity_tips_and_bayer_checks() {
         }
         match dir {
             GradientDirection::Vertical => {
-                assert_eq!(sky.canvas.get_pixel(0, 0), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
-                assert_eq!(sky.canvas.get_pixel(0, 15), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+                assert_eq!(
+                    sky.canvas.get_pixel(0, 0),
+                    Some([from_rgb[0], from_rgb[1], from_rgb[2], 255])
+                );
+                assert_eq!(
+                    sky.canvas.get_pixel(0, 15),
+                    Some([to_rgb[0], to_rgb[1], to_rgb[2], 255])
+                );
             }
             GradientDirection::Horizontal => {
-                assert_eq!(sky.canvas.get_pixel(0, 0), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
-                assert_eq!(sky.canvas.get_pixel(15, 0), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+                assert_eq!(
+                    sky.canvas.get_pixel(0, 0),
+                    Some([from_rgb[0], from_rgb[1], from_rgb[2], 255])
+                );
+                assert_eq!(
+                    sky.canvas.get_pixel(15, 0),
+                    Some([to_rgb[0], to_rgb[1], to_rgb[2], 255])
+                );
             }
             GradientDirection::Diagonal => {
-                assert_eq!(sky.canvas.get_pixel(0, 0), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
-                assert_eq!(sky.canvas.get_pixel(15, 15), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+                assert_eq!(
+                    sky.canvas.get_pixel(0, 0),
+                    Some([from_rgb[0], from_rgb[1], from_rgb[2], 255])
+                );
+                assert_eq!(
+                    sky.canvas.get_pixel(15, 15),
+                    Some([to_rgb[0], to_rgb[1], to_rgb[2], 255])
+                );
             }
             GradientDirection::Radial => {
-                assert_eq!(sky.canvas.get_pixel(8, 8), Some([from_rgb[0], from_rgb[1], from_rgb[2], 255]));
-                assert_eq!(sky.canvas.get_pixel(0, 0), Some([to_rgb[0], to_rgb[1], to_rgb[2], 255]));
+                assert_eq!(
+                    sky.canvas.get_pixel(8, 8),
+                    Some([from_rgb[0], from_rgb[1], from_rgb[2], 255])
+                );
+                assert_eq!(
+                    sky.canvas.get_pixel(0, 0),
+                    Some([to_rgb[0], to_rgb[1], to_rgb[2], 255])
+                );
             }
         }
     }
@@ -1088,11 +1173,17 @@ fn sprite_animator_enforces_purity_distinct_frames_and_godot_tres() {
 
     let mut bad_frames = base.clone();
     bad_frames.frame_count = 1;
-    assert!(matches!(animate_sprite(&bad_frames), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        animate_sprite(&bad_frames),
+        Err(PixError::InvalidRecipe(_))
+    ));
 
     let mut bad_fps = base;
     bad_fps.fps = 0.0;
-    assert!(matches!(animate_sprite(&bad_fps), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        animate_sprite(&bad_fps),
+        Err(PixError::InvalidRecipe(_))
+    ));
 }
 
 #[test]
@@ -1131,7 +1222,8 @@ Columns: 4
     let parsed_hex = parse_palette_text(hex).expect("HEX parses");
     assert_eq!(parsed_hex.format, PaletteFormat::Hex);
     assert_eq!(parsed_hex.colors, vec!["#1a1c2c", "#ef7d57"]);
-    let custom = Palette::resolve(&PaletteSpec::Custom(parsed_hex.colors)).expect("custom resolves");
+    let custom =
+        Palette::resolve(&PaletteSpec::Custom(parsed_hex.colors)).expect("custom resolves");
     assert_eq!(custom.len(), 2);
 
     let pal = "JASC-PAL\n0100\n2\n15 56 15\n155 188 15\n";
@@ -1139,7 +1231,10 @@ Columns: 4
     assert_eq!(parsed_pal.format, PaletteFormat::Pal);
     assert_eq!(parsed_pal.colors, vec!["#0f380f", "#9bbc0f"]);
 
-    assert!(matches!(parse_palette_text("   "), Err(PixError::InvalidPalette(_))));
+    assert!(matches!(
+        parse_palette_text("   "),
+        Err(PixError::InvalidPalette(_))
+    ));
     assert!(matches!(
         parse_palette_text("not-a-hex"),
         Err(PixError::InvalidHexColor(_))
@@ -1202,5 +1297,8 @@ fn isometric_tiles_and_voxel_projection_enforce_2_to_1_purity_and_tres() {
     // Invalid odd width & out-of-range elevation rejected cleanly
     let mut bad_w = spec;
     bad_w.tile_width = 31;
-    assert!(matches!(build_iso_tile(&bad_w), Err(PixError::InvalidRecipe(_))));
+    assert!(matches!(
+        build_iso_tile(&bad_w),
+        Err(PixError::InvalidRecipe(_))
+    ));
 }

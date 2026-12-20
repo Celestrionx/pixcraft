@@ -177,7 +177,11 @@ fn sample_wood(tx: u32, ty: u32, p: u32, seed: u32, ramp: &MaterialRamp) -> [u8;
         return ramp.mortar;
     }
 
-    let grain = hash2d(tx / 2, ty + (hash2d(row, 7, seed) as u32 & 3), seed ^ 0x9e37);
+    let grain = hash2d(
+        tx / 2,
+        ty + (hash2d(row, 7, seed) as u32 & 3),
+        seed ^ 0x9e37,
+    );
     if ly == 1 && grain > 110 {
         ramp.hi
     } else if ly + 1 == plank_h || grain < 48 {
@@ -252,8 +256,7 @@ fn sample_stone(tx: u32, ty: u32, p: u32, seed: u32, ramp: &MaterialRamp) -> [u8
 }
 
 pub(crate) fn hash2d(x: u32, y: u32, seed: u32) -> u8 {
-    let mut v = x
-        .wrapping_mul(374_761_393)
+    let mut v = x.wrapping_mul(374_761_393)
         ^ y.wrapping_mul(668_265_263)
         ^ seed.wrapping_mul(1_442_695_041);
     v = (v ^ (v >> 13)).wrapping_mul(1_274_126_177);

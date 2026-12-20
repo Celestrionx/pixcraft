@@ -21,12 +21,18 @@ impl fmt::Display for PixError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidDimensions { width, height } => {
-                write!(f, "invalid sprite dimensions {width}x{height} (must be 1..=256)")
+                write!(
+                    f,
+                    "invalid sprite dimensions {width}x{height} (must be 1..=256)"
+                )
             }
             Self::InvalidHexColor(raw) => write!(f, "invalid hex color '{raw}'"),
             Self::InvalidPalette(msg) => write!(f, "invalid palette: {msg}"),
             Self::PaletteIndexOutOfRange { index, len } => {
-                write!(f, "palette index {index} out of range (palette has {len} colors)")
+                write!(
+                    f,
+                    "palette index {index} out of range (palette has {len} colors)"
+                )
             }
             Self::InvalidRecipe(msg) => write!(f, "invalid recipe: {msg}"),
             Self::EncodeFailed(msg) => write!(f, "PNG encode failed: {msg}"),

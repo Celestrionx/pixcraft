@@ -42,7 +42,9 @@ impl Palette {
                 .to_vec(),
             PaletteSpec::Custom(list) => {
                 if list.is_empty() {
-                    return Err(PixError::InvalidPalette("custom palette cannot be empty".into()));
+                    return Err(PixError::InvalidPalette(
+                        "custom palette cannot be empty".into(),
+                    ));
                 }
                 list.iter().map(String::as_str).collect()
             }
@@ -329,13 +331,21 @@ fn parse_gpl(lines: &[&str]) -> Result<ParsedPalette, PixError> {
         }
         let mut parts = line.split_whitespace();
         let (Some(r), Some(g), Some(b)) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(PixError::InvalidPalette(format!("invalid GPL entry '{line}'")));
+            return Err(PixError::InvalidPalette(format!(
+                "invalid GPL entry '{line}'"
+            )));
         };
-        let rgb = [parse_u8_dec(r, line)?, parse_u8_dec(g, line)?, parse_u8_dec(b, line)?];
+        let rgb = [
+            parse_u8_dec(r, line)?,
+            parse_u8_dec(g, line)?,
+            parse_u8_dec(b, line)?,
+        ];
         colors.push(format_hex_rgb(rgb));
     }
     if colors.is_empty() {
-        return Err(PixError::InvalidPalette("GPL palette contains no colors".into()));
+        return Err(PixError::InvalidPalette(
+            "GPL palette contains no colors".into(),
+        ));
     }
     Ok(ParsedPalette {
         name,
@@ -348,19 +358,29 @@ fn parse_gpl(lines: &[&str]) -> Result<ParsedPalette, PixError> {
 fn parse_jasc_pal(lines: &[&str]) -> Result<ParsedPalette, PixError> {
     let non_empty: Vec<&str> = lines.iter().copied().filter(|l| !l.is_empty()).collect();
     if non_empty.len() < 4 {
-        return Err(PixError::InvalidPalette("incomplete JASC-PAL header".into()));
+        return Err(PixError::InvalidPalette(
+            "incomplete JASC-PAL header".into(),
+        ));
     }
     let mut colors = Vec::new();
     for &line in &non_empty[3..] {
         let mut parts = line.split_whitespace();
         let (Some(r), Some(g), Some(b)) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(PixError::InvalidPalette(format!("invalid PAL entry '{line}'")));
+            return Err(PixError::InvalidPalette(format!(
+                "invalid PAL entry '{line}'"
+            )));
         };
-        let rgb = [parse_u8_dec(r, line)?, parse_u8_dec(g, line)?, parse_u8_dec(b, line)?];
+        let rgb = [
+            parse_u8_dec(r, line)?,
+            parse_u8_dec(g, line)?,
+            parse_u8_dec(b, line)?,
+        ];
         colors.push(format_hex_rgb(rgb));
     }
     if colors.is_empty() {
-        return Err(PixError::InvalidPalette("PAL palette contains no colors".into()));
+        return Err(PixError::InvalidPalette(
+            "PAL palette contains no colors".into(),
+        ));
     }
     Ok(ParsedPalette {
         name: None,

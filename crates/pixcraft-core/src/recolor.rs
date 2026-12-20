@@ -146,7 +146,11 @@ pub fn apply_palette_swap(
     }
 
     for entry in &spec.swaps {
-        let src_rgb = resolve_color_rgb(&entry.from, source_palette.as_ref().or(target_palette.as_ref()), "from")?;
+        let src_rgb = resolve_color_rgb(
+            &entry.from,
+            source_palette.as_ref().or(target_palette.as_ref()),
+            "from",
+        )?;
         let mut dst_rgb = resolve_color_rgb(
             &entry.to,
             target_palette.as_ref().or(source_palette.as_ref()),

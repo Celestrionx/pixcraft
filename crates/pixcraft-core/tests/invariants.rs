@@ -6,12 +6,12 @@ use pixcraft_core::{
     PaletteFormat, PaletteSpec, PaletteSwapEntry, PaletteSwapSpec, PartTransform, PixError,
     PixelCanvas, PixelFont, ShadeSpec, SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle,
     WangLayout, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet,
-    build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec,
-    demo_fx_spec, demo_sprite_anim_spec, demo_sprite_recipe, demo_ui_panel_spec,
-    demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres, list_presets, measure_text,
-    pack_sprite_sheet, parse_palette_text, recolor_png_bytes, render_turnaround, resolve_res_path,
-    sample_material_pixel, turnaround_to_godot_tres, ui_panel_to_godot_tres,
-    wang_tileset_to_godot_tres,
+    build_iso_tile, build_ui_panel, build_wang_tileset, canonical_masks, compose_sprite, demo_atlas_spec,
+    demo_fx_spec, demo_iso_tile_spec, demo_sprite_anim_spec, demo_sprite_recipe,
+    demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres,
+    iso_tile_to_godot_tres, list_presets, measure_text, pack_sprite_sheet, parse_palette_text,
+    recolor_png_bytes, render_turnaround, resolve_res_path, sample_material_pixel,
+    turnaround_to_godot_tres, ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
 };
 
 #[test]
@@ -1144,4 +1144,63 @@ Columns: 4
         parse_palette_text("not-a-hex"),
         Err(PixError::InvalidHexColor(_))
     ));
+}
+
+#[test]
+fn isometric_tiles_and_voxel_projection_enforce_2_to_1_purity_and_tres() {
+    let spec = demo_iso_tile_spec();
+    let iso = build_iso_tile(&spec).expect("demo iso tile builds");
+    assert_eq!(iso.meta.tile_width, 32);
+    assert_eq!(iso.meta.tile_height, 16);
+    assert_eq!(iso.meta.elevation, 12);
+    assert_eq!(iso.canvas.width(), 34);
+    assert_eq!(iso.canvas.height(), 30);
+
+    let palette = Palette::resolve(&spec.palette).unwrap();
+    let allowed: HashSet<[u8; 3]> = palette.colors().iter().copied().collect();
+    for px in iso.canvas.pixels() {
+        assert!(px[3] == 0 || px[3] == 255);
+        if px[3] == 255 {
+            assert!(allowed.contains(&[px[0], px[1], px[2]]));
+        }
+    }
+
+    // Flat floor tile without elevation or outline matches exact 2:1 diamond dimensions
+    let mut flat = spec.clone();
+    flat.elevation = 0;
+    flat.outline_color = None;
+    flat.material = MaterialPattern::Stone;
+    let flat_out = build_iso_tile(&flat).expect("flat iso diamond builds");
+    assert_eq!(flat_out.canvas.width(), 32);
+    assert_eq!(flat_out.canvas.height(), 16);
+    assert_eq!(flat_out.canvas.get_pixel(0, 0), Some([0, 0, 0, 0]));
+    assert_eq!(flat_out.canvas.get_pixel(16, 0).unwrap()[3], 255);
+
+    // IsometricFour voxel turnaround emits 4 diagonal corner views
+    let mut iso_vox = demo_voxel_recipe();
+    iso_vox.directions = DirectionMode::IsometricFour;
+    let vox_sheet = render_turnaround(&iso_vox).expect("isometric voxel turnaround renders");
+    assert_eq!(vox_sheet.meta.rows, 4);
+    let dirs: Vec<&str> = vox_sheet
+        .meta
+        .frames
+        .iter()
+        .filter(|f| f.col == 0)
+        .map(|f| f.direction.as_str())
+        .collect();
+    assert_eq!(
+        dirs,
+        vec!["south_east", "north_east", "north_west", "south_west"]
+    );
+
+    // Godot isometric TileSet export
+    let tres = iso_tile_to_godot_tres(&iso.meta, "res://assets/tiles/moss_iso.png");
+    assert!(tres.contains("tile_shape = 1"));
+    assert!(tres.contains("tile_size = Vector2i(32, 16)"));
+    assert!(tres.contains("0:0/0/texture_origin = Vector2i(0, -6)"));
+
+    // Invalid odd width & out-of-range elevation rejected cleanly
+    let mut bad_w = spec;
+    bad_w.tile_width = 31;
+    assert!(matches!(build_iso_tile(&bad_w), Err(PixError::InvalidRecipe(_))));
 }

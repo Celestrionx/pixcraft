@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    AtlasMeta, FxSheetMeta, NineSliceMeta, SpriteAnimMeta, SpriteSheetMeta, WangAtlasMeta,
-    WangLayout,
+    AtlasMeta, FxSheetMeta, IsoTileMeta, NineSliceMeta, SpriteAnimMeta, SpriteSheetMeta,
+    WangAtlasMeta, WangLayout,
 };
 
 struct FrameRect {
@@ -136,6 +136,37 @@ pub fn wang_tileset_to_godot_tres(meta: &WangAtlasMeta, texture_res_path: &str) 
     out.push_str(&format!("terrain_set_0/mode = {terrain_mode}\n"));
     out.push_str("terrain_set_0/terrain_0/name = \"terrain\"\n");
     out.push_str("terrain_set_0/terrain_0/color = Color(0.5, 0.34, 0.25, 1)\n");
+    out.push_str("sources/0 = SubResource(\"TileSetAtlasSource_0\")\n");
+    out
+}
+
+/// Exports an `IsoTileMeta` block/diamond as a Godot 4 isometric `TileSet` `.tres` resource.
+pub fn iso_tile_to_godot_tres(meta: &IsoTileMeta, texture_res_path: &str) -> String {
+    let escaped = escape_tres_str(texture_res_path);
+    let mut out = String::new();
+    out.push_str("[gd_resource type=\"TileSet\" load_steps=3 format=3]\n\n");
+    out.push_str(&format!(
+        "[ext_resource type=\"Texture2D\" path=\"{escaped}\" id=\"1_tex\"]\n\n"
+    ));
+    out.push_str("[sub_resource type=\"TileSetAtlasSource\" id=\"TileSetAtlasSource_0\"]\n");
+    out.push_str("texture = ExtResource(\"1_tex\")\n");
+    out.push_str(&format!(
+        "texture_region_size = Vector2i({}, {})\n",
+        meta.canvas_width, meta.canvas_height
+    ));
+    out.push_str("0:0/0 = 0\n");
+    if meta.elevation > 0 {
+        out.push_str(&format!(
+            "0:0/0/texture_origin = Vector2i(0, -{})\n",
+            meta.elevation / 2
+        ));
+    }
+    out.push_str("\n[resource]\n");
+    out.push_str("tile_shape = 1\n");
+    out.push_str(&format!(
+        "tile_size = Vector2i({}, {})\n",
+        meta.tile_width, meta.tile_height
+    ));
     out.push_str("sources/0 = SubResource(\"TileSetAtlasSource_0\")\n");
     out
 }

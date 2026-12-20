@@ -3,14 +3,15 @@ use std::{fs, path::PathBuf};
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use pixcraft_core::{
-    AtlasSpec, DirectionMode, FxSpec, FxStyle, MaterialPattern, PaletteSwapSpec, SpriteAnimSpec,
-    SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe, WangLayout, WangSpec,
-    anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres, build_fx_sheet, build_ui_panel,
-    build_wang_tileset, compose_sprite, demo_atlas_spec, demo_fx_spec, demo_sprite_anim_spec,
-    demo_sprite_recipe, demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec,
-    fx_sheet_to_godot_tres, list_presets, pack_sprite_sheet, parse_palette_text,
-    recolor_png_bytes, render_turnaround, resolve_res_path, turnaround_to_godot_tres,
-    ui_panel_to_godot_tres, wang_tileset_to_godot_tres,
+    AtlasSpec, DirectionMode, FxSpec, FxStyle, IsoTileSpec, MaterialPattern, PaletteSwapSpec,
+    SpriteAnimSpec, SpriteMotion, SpriteRecipe, UiPanelSpec, UiState, UiStyle, VoxelRecipe,
+    WangLayout, WangSpec, anim2d_to_godot_tres, animate_sprite, atlas_to_godot_tres,
+    build_fx_sheet, build_iso_tile, build_ui_panel, build_wang_tileset, compose_sprite,
+    demo_atlas_spec, demo_fx_spec, demo_iso_tile_spec, demo_sprite_anim_spec, demo_sprite_recipe,
+    demo_ui_panel_spec, demo_voxel_recipe, demo_wang_spec, fx_sheet_to_godot_tres,
+    iso_tile_to_godot_tres, list_presets, pack_sprite_sheet, parse_palette_text, recolor_png_bytes,
+    render_turnaround, resolve_res_path, turnaround_to_godot_tres, ui_panel_to_godot_tres,
+    wang_tileset_to_godot_tres,
 };
 
 #[derive(Parser)]
@@ -41,6 +42,7 @@ enum CliMaterialPattern {
 enum CliDirMode {
     Four,
     Eight,
+    IsometricFour,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -233,6 +235,27 @@ enum Command {
         #[arg(long)]
         res_path: Option<String>,
     },
+    /// Generate a 2:1 isometric diamond tile or extruded terrain block + Godot TileSet .tres.
+    IsoTile {
+        #[arg(long)]
+        spec: Option<PathBuf>,
+        #[arg(long)]
+        tile_width: Option<u32>,
+        #[arg(long)]
+        elevation: Option<u32>,
+        #[arg(long, value_enum)]
+        material: Option<CliMaterialPattern>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        #[arg(long)]
+        meta: Option<PathBuf>,
+        #[arg(long)]
+        tres: Option<PathBuf>,
+        #[arg(long)]
+        res_path: Option<String>,
+    },
     /// Print built-in palette presets as JSON.
     Palettes,
     /// Parse a GIMP .gpl, Lospec .hex, or JASC .pal palette file into normalized JSON hex colors.
@@ -343,6 +366,7 @@ fn main() -> anyhow::Result<()> {
                 voxel_recipe.directions = match d {
                     CliDirMode::Four => DirectionMode::FourDir,
                     CliDirMode::Eight => DirectionMode::EightDir,
+                    CliDirMode::IsometricFour => DirectionMode::IsometricFour,
                 };
             }
             let sheet = render_turnaround(&voxel_recipe)?;
@@ -622,6 +646,63 @@ fn main() -> anyhow::Result<()> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "stats": anim.stats,
                     "meta": anim.meta,
+                }))?
+            );
+        }
+        Command::IsoTile {
+            spec,
+            tile_width,
+            elevation,
+            material,
+            out,
+            preview,
+            meta,
+            tres,
+            res_path,
+        } => {
+            let mut iso_spec: IsoTileSpec = match spec {
+                Some(path) => {
+                    let raw = fs::read_to_string(&path)
+                        .with_context(|| format!("failed reading iso spec {}", path.display()))?;
+                    serde_json::from_str(&raw).context("failed parsing IsoTileSpec JSON")?
+                }
+                None => demo_iso_tile_spec(),
+            };
+            if let Some(w) = tile_width {
+                iso_spec.tile_width = w;
+            }
+            if let Some(e) = elevation {
+                iso_spec.elevation = e;
+            }
+            if let Some(mat) = material {
+                iso_spec.material = match mat {
+                    CliMaterialPattern::Speckle => MaterialPattern::Speckle,
+                    CliMaterialPattern::Brick => MaterialPattern::Brick,
+                    CliMaterialPattern::Cobble => MaterialPattern::Cobble,
+                    CliMaterialPattern::Wood => MaterialPattern::Wood,
+                    CliMaterialPattern::Moss => MaterialPattern::Moss,
+                    CliMaterialPattern::Water => MaterialPattern::Water,
+                    CliMaterialPattern::Stone => MaterialPattern::Stone,
+                };
+            }
+            let iso = build_iso_tile(&iso_spec)?;
+            write_bytes(&out, &iso.png_bytes)?;
+            if let Some(preview_path) = preview {
+                write_bytes(&preview_path, &iso.preview_png_bytes)?;
+            }
+            let meta_json = serde_json::to_string_pretty(&iso.meta)?;
+            if let Some(meta_path) = meta {
+                write_bytes(&meta_path, meta_json.as_bytes())?;
+            }
+            if let Some(tres_path) = tres {
+                let res = resolve_res_path(res_path.as_deref(), out.to_str(), "iso_tile.png");
+                write_bytes(&tres_path, iso_tile_to_godot_tres(&iso.meta, &res).as_bytes())?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "stats": iso.stats,
+                    "meta": iso.meta,
                 }))?
             );
         }
